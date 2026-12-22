@@ -1,0 +1,5 @@
+exit 2
+--- stdout
+::warning file=database/migrations/2026_01_01_000001_constrain_users.php,title=DC101 ALREADY_APPLIED::The migration is already recorded in the migrations table; the schema has already changed, so no data was checked. Nothing to check: the migration is already recorded as run. Check the --file and the inspected database.
+--- stderr
+migration:data-check REVIEW (exit 2)

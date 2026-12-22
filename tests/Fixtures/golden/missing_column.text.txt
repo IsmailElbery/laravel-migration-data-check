@@ -1,0 +1,16 @@
+exit 1
+--- stdout
+Migration data check: database/migrations/missing.php
+Status: CONFLICT (exit 1) · coverage partial · 1/1 checks · 2 operations (2 supported, 1 skipped) · 17 queries · 0.0 ms
+
+  REVIEW    DC011 UNSUPPORTED_SCHEMA  line 12
+            users.username: the column does not exist in the inspected database
+            Fix: Review this operation manually: the existing schema is outside what the checks support.
+            Docs: https://github.com/IsmailElbery/laravel-migration-data-check/blob/main/docs/rules/DC011.md
+  CONFLICT  DC001 UNIQUE_DUPLICATE  line 12
+            users.email has duplicate values under utf8mb4_0900_ai_ci
+            Fix: Review record ownership before merging or changing the duplicate rows, then rerun.
+            Docs: https://github.com/IsmailElbery/laravel-migration-data-check/blob/main/docs/rules/DC001.md
+
+Environment: migration connection "mysql" · strict mode enabled (configuration) · snapshot repeatable-read, read-only · replica lag unknown
+--- stderr

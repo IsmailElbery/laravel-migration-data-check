@@ -1,0 +1,8 @@
+exit 1
+--- stdout
+::error file=database/migrations/2026_01_01_000001_constrain_users.php,line=11,title=DC001 UNIQUE_DUPLICATE::users.email has duplicate values under utf8mb4_0900_ai_ci. Review record ownership before merging or changing the duplicate rows, then rerun.
+::error file=database/migrations/2026_01_01_000001_constrain_users.php,line=12,title=DC002 NOT_NULL_VIOLATION::users.phone becomes NOT NULL (no ->nullable() in the change() chain) and has NULL rows. Run an approved backfill in a separate deployment, or add ->nullable() if NULL is intended.
+::warning file=database/migrations/2026_01_01_000001_constrain_users.php,line=12,title=DC004 CHANGE_DROPS_ATTRIBUTES::change() will drop the existing comment on users.phone. Restate the listed modifiers in the change() chain.
+::error file=database/migrations/2026_01_01_000001_constrain_users.php,line=13,title=DC003 VARCHAR_TRUNCATION::users.nickname has values longer than the new limit of 20 characters. Shorten or archive the long values first, or keep the current length.
+--- stderr
+migration:data-check CONFLICT (exit 1)

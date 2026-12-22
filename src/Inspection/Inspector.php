@@ -7,6 +7,8 @@ use Illuminate\Database\Connection;
 use Illuminate\Database\DatabaseManager;
 use IsmailElbery\MigrationDataCheck\Data\Finding;
 use IsmailElbery\MigrationDataCheck\Data\InspectionError;
+use IsmailElbery\MigrationDataCheck\Dialect\Dialect;
+use IsmailElbery\MigrationDataCheck\Dialect\Dialects;
 use Throwable;
 
 /**
@@ -14,7 +16,7 @@ use Throwable;
  *
  *   setup     fresh dedicated connection, server check, session limits
  *   metadata  already-applied check, metadata, plan, fingerprint
- *   snapshot  START TRANSACTION READ ONLY, WITH CONSISTENT SNAPSHOT
+ *   snapshot  the dialect's read-only consistent snapshot
  *   probe     the planned checks, stopping at the first failure
  *   cleanup   ROLLBACK, fingerprint again, purge
  *
@@ -49,7 +51,7 @@ final class Inspector
     }
 
     /**
-     * @param  Closure(MetadataReader): Plan  $planner
+     * @param  Closure(MetadataReader, Dialect): Plan  $planner
      */
     public function inspect(string $name, ?string $migrationsTable, string $migration, Closure $planner): Outcome
     {
@@ -65,9 +67,10 @@ final class Inspector
         /** @var Connection|null $db */
         $db = null;
         $reader = null;
+        $dialect = null;
 
         try {
-            $this->assertDedicatedMysql(config("database.connections.{$name}"));
+            $dialect = $this->dialectFor(config("database.connections.{$name}"));
 
             // Never reuse a connection the application already opened.
             $this->manager->purge($name);
@@ -79,26 +82,17 @@ final class Inspector
                 throw new InspectionFailure('CONNECTION_LOST');
             });
 
-            $version = (string) $db->selectOne('SELECT VERSION() AS v')->v;
-            $environment['mysql_version'] = $version;
-            if (str_contains(strtolower($version), 'mariadb') || version_compare($version, '8.0.0', '<')) {
-                throw new InspectionFailure('UNSUPPORTED_SERVER');
-            }
-
-            $db->unprepared('SET SESSION max_execution_time = '.$this->maxExecutionTimeMs);
-            $db->unprepared('SET SESSION lock_wait_timeout = '.$this->lockWaitTimeout);
-            $db->unprepared('SET SESSION group_concat_max_len = 1048576');
-            $environment += $this->replicaLag($db);
+            $environment += $dialect->setUpSession($db, $this->maxExecutionTimeMs, $this->lockWaitTimeout);
 
             $phase = 'metadata';
-            $reader = new MetadataReader($db);
+            $reader = $dialect->metadata($db);
 
             $applied = $migrationsTable !== null && $reader->migrationRecorded($migrationsTable, $migration);
 
             // No early return in this block: the finally clause must always be
             // able to add cleanup errors to the outcome built after it.
             if (! $applied) {
-                $plan = $planner($reader);
+                $plan = $planner($reader, $dialect);
                 $findings = $plan->findings;
                 $planned = count($plan->checks);
                 $skipped = $plan->skipped;
@@ -108,11 +102,7 @@ final class Inspector
                 $before = $reader->fingerprint($plan->tables);
 
                 $phase = 'snapshot';
-                // unprepared(): MySQL does not accept every transaction statement
-                // through the prepared-statement protocol Laravel's MySQL driver uses.
-                $db->unprepared('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
-                $db->unprepared('START TRANSACTION READ ONLY, WITH CONSISTENT SNAPSHOT');
-                $environment['snapshot'] = 'repeatable-read, read-only';
+                $environment['snapshot'] = $dialect->beginSnapshot($db);
 
                 $phase = 'probe';
                 foreach ($plan->checks as $check) {
@@ -123,7 +113,10 @@ final class Inspector
                 $current = null;
             }
         } catch (Throwable $e) {
-            $code = self::classify($e, $phase);
+            if ($e instanceof InspectionFailure) {
+                $environment += $e->environment;
+            }
+            $code = self::classify($e, $phase, $dialect);
             if ($code === 'SNAPSHOT_INVALIDATED') {
                 $reliable = false;
             }
@@ -133,7 +126,7 @@ final class Inspector
             if ($db !== null) {
                 try {
                     // A no-op when no transaction is open.
-                    $db->unprepared('ROLLBACK');
+                    $dialect->rollback($db);
                     $rolledBack = true;
                 } catch (Throwable) {
                     $errors[] = new InspectionError('cleanup', 'ROLLBACK_FAILED');
@@ -165,43 +158,30 @@ final class Inspector
         return $this->outcome($findings, $errors, $planned, $completed, $skipped, $queries, $reliable, $applied, $environment);
     }
 
-    /**
-     * MySQL error numbers are not secret, so they give precise, safe codes.
-     */
-    public static function classify(Throwable $e, string $phase): string
+    public static function classify(Throwable $e, string $phase, ?Dialect $dialect = null): string
     {
         if ($e instanceof InspectionFailure) {
             return $e->errorCode;
         }
 
-        $mysql = null;
-        for ($t = $e; $t !== null && $mysql === null; $t = $t->getPrevious()) {
-            if ($t instanceof \PDOException && isset($t->errorInfo[1])) {
-                $mysql = (int) $t->errorInfo[1];
-            }
-        }
-
-        return match (true) {
-            $mysql === 3024 => 'PROBE_TIMEOUT',        // max_execution_time exceeded
-            $mysql === 1205 => 'LOCK_WAIT_TIMEOUT',    // lock_wait_timeout exceeded
-            $mysql === 1412 => 'SNAPSHOT_INVALIDATED', // table definition changed after START
-            in_array($mysql, [1044, 1045, 1142, 1143, 1227], true) => 'ACCESS_DENIED',
-            in_array($mysql, [2002, 2003, 2005, 2006, 2013], true) => 'CONNECTION_FAILED',
-            $phase === 'setup' => 'SETUP_FAILED',
-            $phase === 'metadata' => 'METADATA_FAILED',
-            $phase === 'snapshot' => 'SNAPSHOT_FAILED',
+        return $dialect?->errorCode($e) ?? match ($phase) {
+            'setup' => 'SETUP_FAILED',
+            'metadata' => 'METADATA_FAILED',
+            'snapshot' => 'SNAPSHOT_FAILED',
             default => 'PROBE_FAILED',
         };
     }
 
-    /** @param  array<string, mixed>|null  $config */
-    private function assertDedicatedMysql(mixed $config): void
+    /** The inspection connection must exist, be dedicated, and use a supported driver. */
+    private function dialectFor(mixed $config): Dialect
     {
         if (! is_array($config) || $config === []) {
             throw new InspectionFailure('CONNECTION_NOT_CONFIGURED');
         }
 
-        if (($config['driver'] ?? null) !== 'mysql') {
+        $dialect = Dialects::for($config['driver'] ?? null);
+
+        if ($dialect === null) {
             throw new InspectionFailure('UNSUPPORTED_DRIVER');
         }
 
@@ -210,29 +190,8 @@ final class Inspector
             || ! empty($config['options'][self::ATTR_PERSISTENT])) {
             throw new InspectionFailure('UNSUPPORTED_CONNECTION_CONFIG');
         }
-    }
 
-    /**
-     * Replica lag needs REPLICATION CLIENT, which a read-only account
-     * normally lacks. Without it, report unknown; never widen privileges.
-     *
-     * @return array<string, int|string|null>
-     */
-    private function replicaLag(Connection $db): array
-    {
-        try {
-            $row = $db->selectOne('SHOW REPLICA STATUS');
-        } catch (Throwable) {
-            return ['replica_lag_seconds' => null, 'replica_lag_source' => 'unknown'];
-        }
-
-        if ($row === null) {
-            return ['replica_lag_seconds' => null, 'replica_lag_source' => 'not_a_replica'];
-        }
-
-        $lag = ((array) $row)['Seconds_Behind_Source'] ?? null;
-
-        return ['replica_lag_seconds' => $lag === null ? null : (int) $lag, 'replica_lag_source' => 'replica_status'];
+        return $dialect;
     }
 
     /**

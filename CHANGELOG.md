@@ -4,6 +4,21 @@ All notable changes to this package are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- DC005 FOREIGN_KEY_ORPHANS: `foreign()->references()->on()` and `foreignId()->constrained()` are checked for orphan rows, incompatible column types and parent keys MySQL 8.4 refuses.
+- DC006 INTEGER_OUT_OF_RANGE: `change()` to a smaller or unsigned integer type.
+- DC007 ENUM_VALUE_NOT_ALLOWED: `enum()->change()` with values missing from the list (CONFLICT), or values MySQL would silently rewrite by case, accents or trailing spaces (REVIEW).
+- DC008 NEW_COLUMN_ON_EXISTING_ROWS: new columns on tables with rows, including NOT NULL dates (fail), unique columns (every row gets the same value), constrained foreign ids (rows get `0`), and implicit values MySQL fills in silently.
+- Composite `unique([...])` and `primary(...)` (DC001, DC002).
+- DC004 now reports `auto_increment` and `unsigned` that `change()` drops.
+- `timestamps()`, `softDeletes()` and `rememberToken()` are recognized as safe instead of reported.
+
+### Changed
+
+- Internals: server-specific code moved behind a `Dialect` interface, in preparation for PostgreSQL. Reports for v0.1 scenarios are unchanged (verified by golden tests).
+- `foreignId()->constrained()`, composite `unique([...])`, `foreign()` and integer `change()` are now checked instead of reported as DC010.
+
 ## [0.1.0] - 2026-12-21
 
 ### Added

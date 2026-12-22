@@ -3,7 +3,13 @@
 namespace IsmailElbery\MigrationDataCheck\Parsing;
 
 use IsmailElbery\MigrationDataCheck\Data\Finding;
+use Illuminate\Support\Stringable;
+use IsmailElbery\MigrationDataCheck\Data\AddColumn;
+use IsmailElbery\MigrationDataCheck\Data\ColumnChange;
+use IsmailElbery\MigrationDataCheck\Data\ForeignKey;
+use IsmailElbery\MigrationDataCheck\Data\IntegerType;
 use IsmailElbery\MigrationDataCheck\Data\Operation;
+use IsmailElbery\MigrationDataCheck\Data\UniqueIndex;
 use IsmailElbery\MigrationDataCheck\Rules\Findings;
 use PhpParser\Error as PhpParserError;
 use PhpParser\Node;
@@ -22,8 +28,10 @@ use PhpParser\ParserFactory;
  * instantiates the class or calls up().
  *
  * Supported inside Schema::table('literal', function (Blueprint $x) { ... }):
- *   $x->unique('column');
- *   $x->string('column', <int>)[->nullable()|->default()|->comment()|->charset()|->collation()]->change();
+ *   $x->unique('a') / unique(['a', 'b']) / primary(...)
+ *   $x->string('a', <int>)->...->change(), <integer>('a')->...->change(), enum('a', [...])->...->change()
+ *   $x->foreign('a')->references('id')->on('parents')[->cascadeOnDelete()...]
+ *   $x-><type>('a')[->nullable()|->default()|->unique()|->constrained()...]   (a new column)
  *
  * Everything else becomes a REVIEW finding with its line. A statement that
  * could change the data the checks read stops all probes for the file.
@@ -35,6 +43,33 @@ final class MigrationParser
     private const SCHEMA_FACADES = ['Illuminate\Support\Facades\Schema', 'Schema'];
 
     private const STRING_MODIFIERS = ['nullable', 'default', 'comment', 'charset', 'collation', 'change'];
+
+    private const INTEGER_MODIFIERS = ['nullable', 'default', 'comment', 'unsigned', 'autoIncrement', 'change'];
+
+    /** Foreign key actions: they do not change which rows are accepted. */
+    private const FOREIGN_ACTIONS = [
+        'onDelete', 'onUpdate', 'cascadeOnDelete', 'cascadeOnUpdate', 'restrictOnDelete', 'restrictOnUpdate',
+        'nullOnDelete', 'nullOnUpdate', 'noActionOnDelete', 'noActionOnUpdate',
+    ];
+
+    /** New column types the checks understand. */
+    private const ADDABLE_TYPES = [
+        'tinyInteger', 'smallInteger', 'mediumInteger', 'integer', 'bigInteger', 'unsignedTinyInteger',
+        'unsignedSmallInteger', 'unsignedMediumInteger', 'unsignedInteger', 'unsignedBigInteger', 'boolean',
+        'decimal', 'float', 'double', 'string', 'char', 'text', 'tinyText', 'mediumText', 'longText',
+        'uuid', 'ulid', 'ipAddress', 'macAddress', 'json', 'jsonb', 'enum', 'date', 'dateTime', 'dateTimeTz',
+        'timestamp', 'timestampTz', 'time', 'timeTz', 'year', 'foreignId', 'foreignUuid', 'foreignUlid',
+    ];
+
+    /** Modifiers on a new column that do not change what existing rows get. */
+    private const NEUTRAL_ADD_MODIFIERS = ['comment', 'after', 'first', 'index', 'charset', 'collation', 'useCurrentOnUpdate', 'unsigned'];
+
+    /** Helpers that add nullable columns: they never conflict with existing rows. */
+    private const NULLABLE_HELPERS = [
+        'timestamps' => ['created_at', 'updated_at'], 'timestampsTz' => ['created_at', 'updated_at'],
+        'nullableTimestamps' => ['created_at', 'updated_at'], 'softDeletes' => ['deleted_at'],
+        'softDeletesTz' => ['deleted_at'], 'rememberToken' => ['remember_token'],
+    ];
 
     private const COLUMN_TYPES = [
         'bigIncrements', 'bigInteger', 'binary', 'boolean', 'char', 'dateTimeTz', 'dateTime', 'date',
@@ -73,13 +108,15 @@ final class MigrationParser
 
     private int $detected = 0;
 
+    private int $supported = 0;
+
     private string $file = '';
 
     public function parse(string $source, string $file): ParsedMigration
     {
         $this->findings = $this->operations = $this->connections = $this->touches = [];
         $this->blocks = false;
-        $this->detected = 0;
+        $this->detected = $this->supported = 0;
         $this->file = $file;
 
         try {
@@ -369,32 +406,44 @@ final class MigrationParser
         $first = $this->methodName($calls[0]);
         $names = array_map(fn ($c) => $this->methodName($c), $calls);
 
+        $before = count($this->operations);
+        $changes = in_array('change', $names, true);
+
         match (true) {
-            $first === 'unique' => $this->unique($table, $calls, $line),
-            $first === 'string' && in_array('change', $names, true) => $this->stringChange($table, $calls, $line),
+            $first === 'unique', $first === 'primary' => $this->unique($table, $calls, $line, $first === 'primary'),
+            $first === 'string' && $changes => $this->stringChange($table, $calls, $line),
+            $first === 'enum' && $changes => $this->enumChange($table, $calls, $line),
+            IntegerType::fromBlueprint((string) $first) !== null && $changes => $this->integerChange($table, $calls, $line),
+            isset(self::NULLABLE_HELPERS[$first]) => $this->nullableHelper($table, $calls, $line),
+            in_array($first, self::ADDABLE_TYPES, true) && ! $changes => $this->addColumn($table, $calls, $names, $line),
             in_array($first, self::COLUMN_TYPES, true) => $this->columnDefinition($table, $calls, $names, $line),
-            $first === 'primary' => $this->columnLocalReview('index', $table, $calls[0], $line, touches: true),
-            $first === 'foreign' => $this->columnLocalReview('foreign_key', $table, $calls[0], $line, touches: false),
+            $first === 'foreign' => $this->foreign($table, $calls, $line),
             in_array($first, self::INDEX_METHODS, true) => $this->columnLocalReview('index', $table, $calls[0], $line, touches: false),
             in_array($first, self::DROP_RENAME_METHODS, true) => $this->columnLocalReview('drop_or_rename', $table, $calls[0], $line, touches: true),
             default => $this->block('unknown_method', $line),
         };
+
+        if (count($this->operations) > $before) {
+            $this->supported++;
+        }
     }
 
     /** @param  list<Expr\MethodCall>  $calls */
-    private function unique(string $table, array $calls, int $line): void
+    private function unique(string $table, array $calls, int $line, bool $primary): void
     {
         $args = $this->args($calls[0]);
-        $column = count($calls) === 1 && count($args) === 1 ? $this->singleColumn($args[0]) : null;
+        $columns = count($calls) === 1 && count($args) === 1 ? $this->literalStrings($args[0]) : null;
 
-        if ($column !== null) {
-            $this->operations[] = new Operation(Operation::UNIQUE, $table, $column, $this->file, $line, null, true, []);
-            $this->touch($table, $column);
+        if ($columns !== null && $columns !== [] && count(array_unique(array_map('strtolower', $columns))) === count($columns)) {
+            $this->operations[] = new UniqueIndex($table, $columns, $this->file, $line, $primary);
+            foreach ($columns as $column) {
+                $this->touch($table, $column);
+            }
 
             return;
         }
 
-        $this->columnLocalReview('unique_with_options', $table, $calls[0], $line, touches: false);
+        $this->columnLocalReview($primary ? 'index' : 'unique_with_options', $table, $calls[0], $line, touches: $primary);
     }
 
     /** @param  list<Expr\MethodCall>  $calls */
@@ -462,10 +511,330 @@ final class MigrationParser
 
         unset($modifiers['change']);
 
-        $this->operations[] = new Operation(
-            Operation::STRING_CHANGE, $table, $column, $this->file, $line,
-            $args[1]->value, $nullable, $modifiers,
+        $this->operations[] = new ColumnChange(
+            $table, $column, $this->file, $line,
+            'string', $args[1]->value, $nullable, $modifiers,
         );
+    }
+
+    /** @param  list<Expr\MethodCall>  $calls */
+    private function integerChange(string $table, array $calls, int $line): void
+    {
+        $method = (string) $this->methodName($calls[0]);
+        [, $unsigned] = IntegerType::fromBlueprint($method);
+        $args = $this->args($calls[0]);
+        $column = isset($args[0]) ? $this->literalString($args[0]) : null;
+
+        if ($column === null) {
+            $this->block('dynamic_value', $line);
+
+            return;
+        }
+
+        $this->touch($table, $column);
+
+        // integer('a', autoIncrement: bool, unsigned: bool); unsigned*('a', autoIncrement: bool)
+        $flags = array_map(fn (Expr $a) => $this->literalBool($a), array_slice($args, 1));
+        if (in_array(null, $flags, true) || count($flags) > ($unsigned ? 1 : 2)) {
+            $this->findings[] = Findings::unsupportedSyntax('unsupported_modifier', $line, $table, $column);
+
+            return;
+        }
+        $autoIncrement = $flags[0] ?? false;
+        $unsigned = $unsigned || ($flags[1] ?? false);
+
+        $modifiers = $this->modifiers($table, $column, array_slice($calls, 1), self::INTEGER_MODIFIERS, $line);
+        if ($modifiers === null) {
+            return;
+        }
+
+        $unsigned = $unsigned || ($modifiers['unsigned'] ?? false) === true;
+        $autoIncrement = $autoIncrement || array_key_exists('autoIncrement', $modifiers);
+        unset($modifiers['unsigned'], $modifiers['autoIncrement']);
+
+        $this->operations[] = new ColumnChange(
+            $table, $column, $this->file, $line,
+            $method, null, (bool) ($modifiers['nullable'] ?? false), $modifiers, $unsigned, $autoIncrement,
+        );
+    }
+
+    /** @param  list<Expr\MethodCall>  $calls */
+    private function enumChange(string $table, array $calls, int $line): void
+    {
+        $args = $this->args($calls[0]);
+        $column = isset($args[0]) ? $this->literalString($args[0]) : null;
+        $allowed = count($args) === 2 ? $this->literalStrings($args[1]) : null;
+
+        if ($column === null || $allowed === null || $allowed === []) {
+            $this->block('dynamic_value', $line, $table, $column);
+
+            return;
+        }
+
+        $this->touch($table, $column);
+
+        $modifiers = $this->modifiers($table, $column, array_slice($calls, 1), self::STRING_MODIFIERS, $line);
+        if ($modifiers === null) {
+            return;
+        }
+
+        $this->operations[] = new ColumnChange(
+            $table, $column, $this->file, $line,
+            'enum', null, (bool) ($modifiers['nullable'] ?? false), $modifiers, allowed: array_values(array_unique($allowed)),
+        );
+    }
+
+    /**
+     * foreign('a')->references('id')->on('parents'), in either order, plus
+     * actions such as cascadeOnDelete(). Not constrained(): see addColumn().
+     *
+     * @param  list<Expr\MethodCall>  $calls
+     */
+    private function foreign(string $table, array $calls, int $line): void
+    {
+        $args = $this->args($calls[0]);
+        $columns = isset($args[0]) ? $this->literalStrings($args[0]) : null;
+        $parentColumns = $parent = null;
+        $supported = $columns !== null && $columns !== [] && count($args) <= 2
+            && (! isset($args[1]) || $this->literalString($args[1]) !== null);
+
+        foreach (array_slice($calls, 1) as $call) {
+            $name = $this->methodName($call);
+            $callArgs = $this->args($call);
+
+            if ($name === 'references' && $parentColumns === null && count($callArgs) === 1) {
+                $parentColumns = $this->literalStrings($callArgs[0]);
+            } elseif ($name === 'on' && $parent === null && count($callArgs) === 1) {
+                $parent = $this->literalString($callArgs[0]);
+            } elseif (! in_array($name, self::FOREIGN_ACTIONS, true)) {
+                $supported = false;
+            }
+        }
+
+        if ($columns === null) {
+            $this->block('dynamic_value', $line, $table);
+
+            return;
+        }
+
+        foreach ($columns as $column) {
+            // Laravel adds foreign keys after column changes: a change to the
+            // same column in this closure would make the check read the old type.
+            $this->touch($table, $column);
+        }
+
+        if (! $supported || $parent === null || $parentColumns === null || count($parentColumns) !== count($columns)) {
+            $this->findings[] = Findings::unsupportedSyntax('foreign_key', $line, $table, $columns[0]);
+
+            return;
+        }
+
+        $this->operations[] = new ForeignKey($table, $columns, $parent, $parentColumns, $this->file, $line);
+    }
+
+    /**
+     * A new column. The chain decides what existing rows will hold: NULL,
+     * the default, or the server's implicit value.
+     *
+     * @param  list<Expr\MethodCall>  $calls
+     * @param  list<string|null>  $names
+     */
+    private function addColumn(string $table, array $calls, array $names, int $line): void
+    {
+        $type = (string) $names[0];
+        $args = $this->args($calls[0]);
+        $column = isset($args[0]) ? $this->literalString($args[0]) : null;
+
+        if ($column === null) {
+            $this->block('dynamic_value', $line, $table);
+
+            return;
+        }
+
+        $this->touch($table, $column);
+
+        if (! $this->plainColumnArguments($type, array_slice($args, 1))) {
+            $this->findings[] = Findings::unsupportedSyntax('new_column', $line, $table, $column);
+
+            return;
+        }
+
+        $nullable = $hasDefault = $unique = false;
+        $default = null;
+        $references = null;
+        $foreignId = in_array($type, ['foreignId', 'foreignUuid', 'foreignUlid'], true);
+
+        foreach (array_slice($calls, 1) as $call) {
+            $name = (string) $this->methodName($call);
+            $callArgs = $this->args($call);
+            $ok = true;
+
+            switch (true) {
+                case $name === 'nullable':
+                    $value = $callArgs === [] ? true : (count($callArgs) === 1 ? $this->literalBool($callArgs[0]) : null);
+                    $ok = $value !== null;
+                    $nullable = (bool) $value;
+                    break;
+                case $name === 'default':
+                    $isNull = count($callArgs) === 1 && $callArgs[0] instanceof Expr\ConstFetch
+                        && $callArgs[0]->name->toLowerString() === 'null';
+                    $default = count($callArgs) === 1 ? $this->literalScalar($callArgs[0]) : null;
+                    // default(null) means no default. A computed default such as
+                    // DB::raw('(UUID())') may differ per row: not predicted.
+                    $ok = $isNull || $default !== null;
+                    $hasDefault = ! $isNull;
+                    break;
+                case $name === 'useCurrent':
+                    $ok = $callArgs === [] && in_array($type, ['timestamp', 'timestampTz', 'dateTime', 'dateTimeTz'], true);
+                    $hasDefault = true;
+                    break;
+                case $name === 'unique':
+                    $ok = $callArgs === [];
+                    $unique = true;
+                    break;
+                case $name === 'constrained':
+                    $ok = $foreignId && $references === null && count($callArgs) <= 2;
+                    $parent = isset($callArgs[0]) ? $this->literalString($callArgs[0]) : null;
+                    $parentColumn = isset($callArgs[1]) ? $this->literalString($callArgs[1]) : 'id';
+                    $ok = $ok && (! isset($callArgs[0]) || $parent !== null) && $parentColumn !== null;
+                    if ($ok) {
+                        // Exactly what ForeignIdColumnDefinition::constrained() infers, with the app's pluralizer.
+                        $parent ??= (string) (new Stringable($column))->beforeLast('_'.$parentColumn)->plural();
+                        $references = [$parent, $parentColumn];
+                    }
+                    break;
+                case in_array($name, self::FOREIGN_ACTIONS, true):
+                    $ok = $references !== null;
+                    break;
+                case in_array($name, self::NEUTRAL_ADD_MODIFIERS, true):
+                    $ok = $name !== 'index' || $callArgs === [];
+                    break;
+                default:
+                    $ok = false;
+            }
+
+            if (! $ok) {
+                $this->findings[] = Findings::unsupportedSyntax('new_column', $line, $table, $column);
+
+                return;
+            }
+        }
+
+        $this->operations[] = new AddColumn(
+            $table, $column, $this->file, $line, $type, $nullable, $hasDefault, $default, $unique, $references,
+        );
+    }
+
+    /**
+     * timestamps(), softDeletes(), rememberToken(): nullable columns.
+     *
+     * @param  list<Expr\MethodCall>  $calls
+     */
+    private function nullableHelper(string $table, array $calls, int $line): void
+    {
+        $name = (string) $this->methodName($calls[0]);
+        $args = $this->args($calls[0]);
+        $columns = self::NULLABLE_HELPERS[$name];
+
+        // softDeletes('archived_at', precision); timestamps(precision)
+        if (in_array($name, ['softDeletes', 'softDeletesTz'], true) && isset($args[0])) {
+            $custom = $this->literalString($args[0]);
+            if ($custom === null) {
+                $this->block('dynamic_value', $line, $table);
+
+                return;
+            }
+            $columns = [$custom];
+        }
+
+        if (count($calls) > 1) {
+            $this->findings[] = Findings::unsupportedSyntax('new_column', $line, $table, $columns[0]);
+
+            return;
+        }
+
+        foreach ($columns as $column) {
+            $this->touch($table, $column);
+            $this->operations[] = new AddColumn($table, $column, $this->file, $line, 'timestamp', true, false, null, false, null);
+        }
+    }
+
+    /**
+     * Literal type arguments after the column name, e.g. string('a', 50),
+     * decimal('a', 8, 2), enum('a', ['x']). Auto-increment is not supported.
+     *
+     * @param  list<Expr>  $args
+     */
+    private function plainColumnArguments(string $type, array $args): bool
+    {
+        foreach ($args as $i => $arg) {
+            $literal = $arg instanceof Scalar\Int_ || $arg instanceof Scalar\String_
+                || ($type === 'enum' && $i === 0 && $this->literalStrings($arg) !== null)
+                || $this->literalBool($arg) === false;
+
+            if (! $literal) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Literal modifiers of a change() chain, keyed by name, or null (with a
+     * finding) when one is unsupported, repeated or computed.
+     *
+     * @param  list<Expr\MethodCall>  $calls
+     * @param  list<string>  $allowed
+     * @return array<string, string|int|float|bool|null>|null
+     */
+    private function modifiers(string $table, string $column, array $calls, array $allowed, int $line): ?array
+    {
+        $modifiers = [];
+
+        foreach ($calls as $call) {
+            $name = $this->methodName($call);
+            $callArgs = $this->args($call);
+
+            if (! in_array($name, $allowed, true) || array_key_exists($name, $modifiers)) {
+                $this->findings[] = Findings::unsupportedSyntax('unsupported_modifier', $line, $table, $column);
+
+                return null;
+            }
+
+            switch ($name) {
+                case 'change':
+                case 'autoIncrement':
+                    $value = null;
+                    break;
+                case 'nullable':
+                case 'unsigned':
+                    $value = $callArgs === [] ? true : (count($callArgs) === 1 ? $this->literalBool($callArgs[0]) : null);
+                    if ($value === null) {
+                        $this->findings[] = Findings::unsupportedSyntax('dynamic_value', $line, $table, $column);
+
+                        return null;
+                    }
+                    break;
+                case 'charset':
+                case 'collation':
+                    $value = count($callArgs) === 1 ? $this->literalString($callArgs[0]) : null;
+                    if ($value === null) {
+                        $this->block('computed_charset', $line, $table, $column);
+
+                        return null;
+                    }
+                    break;
+                default: // default(), comment(): presence is what matters
+                    $value = count($callArgs) === 1 ? $this->literalScalar($callArgs[0]) : null;
+            }
+
+            $modifiers[$name] = $value;
+        }
+
+        unset($modifiers['change']);
+
+        return $modifiers;
     }
 
     /**
@@ -546,7 +915,10 @@ final class MigrationParser
         $deferred = 0;
 
         foreach ($this->operations as $op) {
-            if ($this->touches[$op->table.'.'.strtolower($op->column)] > 1) {
+            $columns = $op instanceof UniqueIndex || $op instanceof ForeignKey ? $op->columns : [$op->column];
+            $twice = array_filter($columns, fn (string $c) => $this->touches[$op->table.'.'.strtolower($c)] > 1);
+
+            if ($twice !== []) {
                 $deferred++;
                 $this->findings[] = Findings::unsupportedSyntax('same_column_modified_twice', $op->line, $op->table, $op->column);
 
@@ -560,7 +932,7 @@ final class MigrationParser
 
         return new ParsedMigration(
             $operations, $this->findings, $this->connections, $this->blocks,
-            $this->detected, count($this->operations), $deferred,
+            $this->detected, $this->supported, $deferred,
         );
     }
 

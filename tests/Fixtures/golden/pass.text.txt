@@ -1,0 +1,10 @@
+exit 0
+--- stdout
+Migration data check: database/migrations/pass.php
+Status: PASS (exit 0) · coverage complete · 5/5 checks · 3 operations (3 supported, 0 skipped) · 21 queries · 0.0 ms
+
+Environment: migration connection "mysql" · strict mode enabled (configuration) · snapshot repeatable-read, read-only · replica lag unknown
+
+PASS means the implemented checks found no conflicts in the inspected data. Concurrent writes, privileges,
+disk space and differences between this database and production can still make the migration fail.
+--- stderr

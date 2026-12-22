@@ -1,0 +1,8 @@
+exit 3
+--- stdout
+Migration data check: database/migrations/nope.php
+Status: ERROR (exit 3) · coverage none · 0/0 checks · 0 operations (0 supported, 0 skipped) · 0 queries · 0.0 ms
+
+Errors:
+  [input] FILE_NOT_FOUND: The migration file was not found in database/migrations.
+--- stderr

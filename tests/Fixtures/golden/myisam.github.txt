@@ -1,0 +1,5 @@
+exit 2
+--- stdout
+::warning file=database/migrations/myisam.php,line=12,title=DC011 UNSUPPORTED_SCHEMA::users.email: the table is not InnoDB, so there is no snapshot guarantee. Review this operation manually: the existing schema is outside what the checks support.
+--- stderr
+migration:data-check REVIEW (exit 2)

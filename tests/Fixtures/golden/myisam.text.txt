@@ -1,0 +1,12 @@
+exit 2
+--- stdout
+Migration data check: database/migrations/myisam.php
+Status: REVIEW (exit 2) · coverage none · 0/0 checks · 1 operations (1 supported, 1 skipped) · 8 queries · 0.0 ms
+
+  REVIEW    DC011 UNSUPPORTED_SCHEMA  line 12
+            users.email: the table is not InnoDB, so there is no snapshot guarantee
+            Fix: Review this operation manually: the existing schema is outside what the checks support.
+            Docs: https://github.com/IsmailElbery/laravel-migration-data-check/blob/main/docs/rules/DC011.md
+
+Environment: migration connection "mysql" · strict mode enabled (configuration) · no snapshot taken · replica lag unknown
+--- stderr

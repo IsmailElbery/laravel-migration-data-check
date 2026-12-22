@@ -1,0 +1,59 @@
+exit 1
+--- stdout
+{
+    "schema_version": 1,
+    "file": "database/migrations/missing.php",
+    "status": "CONFLICT",
+    "exit_code": 1,
+    "coverage": "partial",
+    "has_errors": false,
+    "errors": [],
+    "operations_detected": 2,
+    "operations_supported": 2,
+    "operations_skipped": 1,
+    "checks_planned": 1,
+    "checks_completed": 1,
+    "summary": {
+        "conflicts": 1,
+        "reviews": 1,
+        "errors": 0,
+        "queries": 17,
+        "elapsed_ms": 0.0
+    },
+    "environment": {
+        "migration_connection": "mysql",
+        "migration_strict_mode": "enabled",
+        "mode_source": "configuration",
+        "mysql_version": "8.x",
+        "replica_lag_seconds": null,
+        "replica_lag_source": "unknown",
+        "snapshot": "repeatable-read, read-only"
+    },
+    "findings": [
+        {
+            "code": "DC011",
+            "title": "UNSUPPORTED_SCHEMA",
+            "status": "REVIEW",
+            "table": "users",
+            "column": "username",
+            "line": 12,
+            "reason": "missing_column",
+            "message": "users.username: the column does not exist in the inspected database",
+            "remediation": "Review this operation manually: the existing schema is outside what the checks support.",
+            "docs": "https://github.com/IsmailElbery/laravel-migration-data-check/blob/main/docs/rules/DC011.md"
+        },
+        {
+            "code": "DC001",
+            "title": "UNIQUE_DUPLICATE",
+            "status": "CONFLICT",
+            "table": "users",
+            "column": "email",
+            "line": 12,
+            "message": "users.email has duplicate values under utf8mb4_0900_ai_ci",
+            "remediation": "Review record ownership before merging or changing the duplicate rows, then rerun.",
+            "docs": "https://github.com/IsmailElbery/laravel-migration-data-check/blob/main/docs/rules/DC001.md"
+        }
+    ]
+}
+--- stderr
+migration:data-check CONFLICT (exit 1)

@@ -1,0 +1,47 @@
+exit 2
+--- stdout
+{
+    "schema_version": 1,
+    "file": "database/migrations/charset.php",
+    "status": "REVIEW",
+    "exit_code": 2,
+    "coverage": "none",
+    "has_errors": false,
+    "errors": [],
+    "operations_detected": 1,
+    "operations_supported": 1,
+    "operations_skipped": 1,
+    "checks_planned": 0,
+    "checks_completed": 0,
+    "summary": {
+        "conflicts": 0,
+        "reviews": 1,
+        "errors": 0,
+        "queries": 9,
+        "elapsed_ms": 0.0
+    },
+    "environment": {
+        "migration_connection": "mysql",
+        "migration_strict_mode": "enabled",
+        "mode_source": "configuration",
+        "mysql_version": "8.x",
+        "replica_lag_seconds": null,
+        "replica_lag_source": "unknown"
+    },
+    "findings": [
+        {
+            "code": "DC011",
+            "title": "UNSUPPORTED_SCHEMA",
+            "status": "REVIEW",
+            "table": "users",
+            "column": "nickname",
+            "line": 12,
+            "reason": "charset_conversion",
+            "message": "users.nickname: the change converts the character set or collation, which is not analyzed",
+            "remediation": "Review this operation manually: the existing schema is outside what the checks support.",
+            "docs": "https://github.com/IsmailElbery/laravel-migration-data-check/blob/main/docs/rules/DC011.md"
+        }
+    ]
+}
+--- stderr
+migration:data-check REVIEW (exit 2)

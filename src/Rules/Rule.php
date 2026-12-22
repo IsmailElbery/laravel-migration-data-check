@@ -11,6 +11,10 @@ enum Rule: string
     case NotNullViolation = 'DC002';
     case VarcharTruncation = 'DC003';
     case ChangeDropsAttributes = 'DC004';
+    case ForeignKeyOrphans = 'DC005';
+    case IntegerOutOfRange = 'DC006';
+    case EnumValueNotAllowed = 'DC007';
+    case NewColumnOnExistingRows = 'DC008';
     case UnsupportedSyntax = 'DC010';
     case UnsupportedSchema = 'DC011';
     case ConnectionOverride = 'DC012';
@@ -24,6 +28,10 @@ enum Rule: string
             self::NotNullViolation => 'NOT_NULL_VIOLATION',
             self::VarcharTruncation => 'VARCHAR_TRUNCATION',
             self::ChangeDropsAttributes => 'CHANGE_DROPS_ATTRIBUTES',
+            self::ForeignKeyOrphans => 'FOREIGN_KEY_ORPHANS',
+            self::IntegerOutOfRange => 'INTEGER_OUT_OF_RANGE',
+            self::EnumValueNotAllowed => 'ENUM_VALUE_NOT_ALLOWED',
+            self::NewColumnOnExistingRows => 'NEW_COLUMN_ON_EXISTING_ROWS',
             self::UnsupportedSyntax => 'UNSUPPORTED_SYNTAX',
             self::UnsupportedSchema => 'UNSUPPORTED_SCHEMA',
             self::ConnectionOverride => 'CONNECTION_OVERRIDE',
@@ -39,6 +47,10 @@ enum Rule: string
             self::NotNullViolation => 'Run an approved backfill in a separate deployment, or add ->nullable() if NULL is intended.',
             self::VarcharTruncation => 'Shorten or archive the long values first, or keep the current length.',
             self::ChangeDropsAttributes => 'Restate the listed modifiers in the change() chain.',
+            self::ForeignKeyOrphans => 'Find out why rows point to missing parents before deleting or re-linking them, or fix the column definitions, then rerun.',
+            self::IntegerOutOfRange => 'Keep a type wide enough for the existing values, or fix the out-of-range rows in a separate deployment first.',
+            self::EnumValueNotAllowed => 'Add the missing values to the enum list, or migrate the rows to allowed values in a separate deployment first.',
+            self::NewColumnOnExistingRows => 'Make the column nullable, give it a valid default, or add it nullable, backfill, then make it NOT NULL in a later migration.',
             self::UnsupportedSyntax => 'Review this statement manually: it was not analyzed.',
             self::UnsupportedSchema => 'Review this operation manually: the existing schema is outside what the checks support.',
             self::ConnectionOverride => 'Make the migration run on the connection passed as --migration-connection, or review it manually.',

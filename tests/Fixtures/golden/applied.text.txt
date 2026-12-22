@@ -1,0 +1,12 @@
+exit 2
+--- stdout
+Migration data check: database/migrations/2026_01_01_000001_constrain_users.php
+Status: REVIEW (exit 2) · coverage none · 0/0 checks · 3 operations (3 supported, 3 skipped) · 8 queries · 0.0 ms
+
+  REVIEW    DC101 ALREADY_APPLIED
+            The migration is already recorded in the migrations table; the schema has already changed, so no data was checked
+            Fix: Nothing to check: the migration is already recorded as run. Check the --file and the inspected database.
+            Docs: https://github.com/IsmailElbery/laravel-migration-data-check/blob/main/docs/rules/DC101.md
+
+Environment: migration connection "mysql" · strict mode enabled (configuration) · no snapshot taken · replica lag unknown
+--- stderr

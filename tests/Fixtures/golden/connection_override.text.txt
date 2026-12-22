@@ -1,0 +1,12 @@
+exit 2
+--- stdout
+Migration data check: database/migrations/other.php
+Status: REVIEW (exit 2) · coverage none · 0/0 checks · 1 operations (1 supported, 1 skipped) · 0 queries · 0.0 ms
+
+  REVIEW    DC012 CONNECTION_OVERRIDE  line 8
+            The whole file was not analyzed: the migration declares a connection other than --migration-connection
+            Fix: Make the migration run on the connection passed as --migration-connection, or review it manually.
+            Docs: https://github.com/IsmailElbery/laravel-migration-data-check/blob/main/docs/rules/DC012.md
+
+Environment: migration connection "mysql" · strict mode enabled (configuration) · no snapshot taken · replica lag unknown
+--- stderr

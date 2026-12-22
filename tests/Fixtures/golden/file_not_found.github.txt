@@ -1,0 +1,6 @@
+exit 3
+--- stdout
+::error file=database/migrations/nope.php,title=ERROR FILE_NOT_FOUND::The migration file was not found in database/migrations.
+--- stderr
+migration:data-check ERROR (exit 3)
+  FILE_NOT_FOUND: The migration file was not found in database/migrations.

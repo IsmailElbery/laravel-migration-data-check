@@ -1,0 +1,6 @@
+exit 1
+--- stdout
+::warning file=database/migrations/missing.php,line=12,title=DC011 UNSUPPORTED_SCHEMA::users.username: the column does not exist in the inspected database. Review this operation manually: the existing schema is outside what the checks support.
+::error file=database/migrations/missing.php,line=12,title=DC001 UNIQUE_DUPLICATE::users.email has duplicate values under utf8mb4_0900_ai_ci. Review record ownership before merging or changing the duplicate rows, then rerun.
+--- stderr
+migration:data-check CONFLICT (exit 1)

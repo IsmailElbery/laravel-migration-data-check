@@ -1,0 +1,12 @@
+exit 2
+--- stdout
+Migration data check: database/migrations/raw.php
+Status: REVIEW (exit 2) · coverage none · 0/0 checks · 2 operations (1 supported, 1 skipped) · 0 queries · 0.0 ms
+
+  REVIEW    DC010 UNSUPPORTED_SYNTAX  line 11
+            Not analyzed: a statement outside Schema::table() was not analyzed; it may change the data the checks read
+            Fix: Review this statement manually: it was not analyzed.
+            Docs: https://github.com/IsmailElbery/laravel-migration-data-check/blob/main/docs/rules/DC010.md
+
+Environment: migration connection "mysql" · strict mode enabled (configuration) · no snapshot taken · replica lag unknown
+--- stderr

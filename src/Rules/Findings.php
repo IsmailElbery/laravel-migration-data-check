@@ -2,7 +2,10 @@
 
 namespace IsmailElbery\MigrationDataCheck\Rules;
 
+use IsmailElbery\MigrationDataCheck\Data\AddColumn;
+use IsmailElbery\MigrationDataCheck\Data\ColumnChange;
 use IsmailElbery\MigrationDataCheck\Data\Finding;
+use IsmailElbery\MigrationDataCheck\Data\UniqueIndex;
 use IsmailElbery\MigrationDataCheck\Data\Operation;
 use IsmailElbery\MigrationDataCheck\Data\Severity;
 use IsmailElbery\MigrationDataCheck\Data\StrictMode;
@@ -44,8 +47,12 @@ final class Findings
         'not_base_table' => 'the table is a view or another non-base table',
         'not_innodb' => 'the table is not InnoDB, so there is no snapshot guarantee',
         'generated_column' => 'generated columns are not analyzed',
-        'unsupported_type' => 'the existing column type is not VARCHAR',
+        'unsupported_type' => 'the existing column type is not one this check supports',
         'charset_conversion' => 'the change converts the character set or collation, which is not analyzed',
+        'column_exists' => 'the column already exists in the inspected database',
+        'primary_key_exists' => 'the table already has a primary key',
+        'enum_not_supported' => 'enum() changes are not analyzed on this database',
+        'parent_unknown' => 'the parent table or column could not be resolved',
         'invalid_identifier' => 'the table or column name is outside the supported ASCII pattern',
         'table_prefix' => 'connections with a table prefix are not supported',
         // DC012: connection
@@ -58,17 +65,72 @@ final class Findings
     {
         return self::make(
             Rule::UniqueDuplicate, Severity::Conflict, $op,
-            sprintf('%s.%s has duplicate values under %s', $op->table, $op->column, $collation ?? 'its collation'),
+            $op instanceof UniqueIndex && count($op->columns) > 1
+                ? sprintf('%s (%s) has duplicate combinations of values', $op->table, $op->column)
+                : sprintf('%s.%s has duplicate values under %s', $op->table, $op->column, $collation ?? 'its collation'),
         );
     }
 
     public static function nulls(Operation $op, StrictMode $mode): Finding
     {
+        $why = $op instanceof UniqueIndex ? 'is becoming a primary key' : 'becomes NOT NULL (no ->nullable() in the change() chain)';
+
         return self::make(
             Rule::NotNullViolation, Severity::Conflict, $op,
-            sprintf('%s.%s becomes NOT NULL (no ->nullable() in the change() chain) and has NULL rows', $op->table, $op->column)
+            sprintf('%s.%s %s and has NULL rows', $op->table, $op->column, $why)
                 .self::coercionNote($mode),
         );
+    }
+
+    /** @param  'orphans'|'incompatible_types'|'parent_not_unique'  $reason */
+    public static function foreignKey(Operation $op, string $parent, string $reason): Finding
+    {
+        $message = match ($reason) {
+            'orphans' => sprintf('%s.%s has values with no matching row in %s', $op->table, $op->column, $parent),
+            'incompatible_types' => sprintf('%s.%s and the referenced column in %s have incompatible types', $op->table, $op->column, $parent),
+            'parent_not_unique' => sprintf('the referenced columns in %s are not a primary or unique key, which this server requires', $parent),
+        };
+
+        return self::make(Rule::ForeignKeyOrphans, Severity::Conflict, $op, $message, reason: $reason);
+    }
+
+    public static function outOfRange(ColumnChange $op, string $type, StrictMode $mode): Finding
+    {
+        return self::make(
+            Rule::IntegerOutOfRange, Severity::Conflict, $op,
+            sprintf('%s.%s has values outside the range of %s', $op->table, $op->column, $type).self::coercionNote($mode),
+        );
+    }
+
+    public static function enumNotAllowed(ColumnChange $op, StrictMode $mode): Finding
+    {
+        return self::make(
+            Rule::EnumValueNotAllowed, Severity::Conflict, $op,
+            sprintf('%s.%s has values that are not in the new enum list', $op->table, $op->column).self::coercionNote($mode),
+        );
+    }
+
+    public static function enumNormalized(ColumnChange $op): Finding
+    {
+        return self::make(
+            Rule::EnumValueNotAllowed, Severity::Review, $op,
+            sprintf('%s.%s has values that match the enum list only by case, accents or trailing spaces; MySQL will silently rewrite them to the listed spelling', $op->table, $op->column),
+            reason: 'value_normalized',
+        );
+    }
+
+    /** @param  'invalid_implicit_value'|'duplicate_fill'|'missing_parent_key'|'zero_timestamp'|'implicit_default'  $reason */
+    public static function newColumn(AddColumn $op, string $reason, ?string $type = null): Finding
+    {
+        [$severity, $message] = match ($reason) {
+            'invalid_implicit_value' => [Severity::Conflict, sprintf('%s.%s is NOT NULL without a default, and this server has no valid implicit value for its type to give the existing rows', $op->table, $op->column)],
+            'duplicate_fill' => [Severity::Conflict, sprintf('%s.%s is unique and NOT NULL: every existing row would get the same value', $op->table, $op->column)],
+            'missing_parent_key' => [Severity::Conflict, sprintf('%s.%s is NOT NULL: existing rows would get a value with no matching row in %s', $op->table, $op->column, $op->references[0] ?? 'the parent table')],
+            'zero_timestamp' => [Severity::Review, sprintf('%s.%s is a NOT NULL timestamp without a default: existing rows would get 0000-00-00 00:00:00', $op->table, $op->column)],
+            'implicit_default' => [Severity::Review, sprintf('%s.%s is NOT NULL without a default: existing rows would get the implicit %s value', $op->table, $op->column, $type ?? 'zero')],
+        };
+
+        return self::make(Rule::NewColumnOnExistingRows, $severity, $op, $message, reason: $reason);
     }
 
     public static function truncation(Operation $op, int $length, StrictMode $mode): Finding

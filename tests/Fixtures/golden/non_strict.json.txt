@@ -1,0 +1,92 @@
+exit 1
+--- stdout
+{
+    "schema_version": 1,
+    "file": "database/migrations/2026_01_01_000001_constrain_users.php",
+    "status": "CONFLICT",
+    "exit_code": 1,
+    "coverage": "complete",
+    "has_errors": false,
+    "errors": [],
+    "operations_detected": 3,
+    "operations_supported": 3,
+    "operations_skipped": 0,
+    "checks_planned": 5,
+    "checks_completed": 5,
+    "summary": {
+        "conflicts": 3,
+        "reviews": 2,
+        "errors": 0,
+        "queries": 20,
+        "elapsed_ms": 0.0
+    },
+    "environment": {
+        "migration_connection": "mysql",
+        "migration_strict_mode": "disabled",
+        "mode_source": "configuration",
+        "mysql_version": "8.x",
+        "replica_lag_seconds": null,
+        "replica_lag_source": "unknown",
+        "snapshot": "repeatable-read, read-only"
+    },
+    "findings": [
+        {
+            "code": "DC100",
+            "title": "NON_STRICT_SQL_MODE",
+            "status": "REVIEW",
+            "reason": "disabled",
+            "message": "The migration connection would run without strict mode: ALTER may fail or silently coerce values, depending on the operation and the effective session settings",
+            "remediation": "Enable \"strict\" on the migration connection, or verify the deployment session and review potential coercion.",
+            "docs": "https://github.com/IsmailElbery/laravel-migration-data-check/blob/main/docs/rules/DC100.md"
+        },
+        {
+            "code": "DC001",
+            "title": "UNIQUE_DUPLICATE",
+            "status": "CONFLICT",
+            "table": "users",
+            "column": "email",
+            "line": 11,
+            "message": "users.email has duplicate values under utf8mb4_0900_ai_ci",
+            "remediation": "Review record ownership before merging or changing the duplicate rows, then rerun.",
+            "docs": "https://github.com/IsmailElbery/laravel-migration-data-check/blob/main/docs/rules/DC001.md"
+        },
+        {
+            "code": "DC002",
+            "title": "NOT_NULL_VIOLATION",
+            "status": "CONFLICT",
+            "table": "users",
+            "column": "phone",
+            "line": 12,
+            "message": "users.phone becomes NOT NULL (no ->nullable() in the change() chain) and has NULL rows (the migration connection is not known to use strict mode: ALTER may fail or coerce these values)",
+            "remediation": "Run an approved backfill in a separate deployment, or add ->nullable() if NULL is intended.",
+            "docs": "https://github.com/IsmailElbery/laravel-migration-data-check/blob/main/docs/rules/DC002.md"
+        },
+        {
+            "code": "DC004",
+            "title": "CHANGE_DROPS_ATTRIBUTES",
+            "status": "REVIEW",
+            "table": "users",
+            "column": "phone",
+            "line": 12,
+            "attributes": [
+                "comment"
+            ],
+            "message": "change() will drop the existing comment on users.phone",
+            "remediation": "Restate the listed modifiers in the change() chain.",
+            "docs": "https://github.com/IsmailElbery/laravel-migration-data-check/blob/main/docs/rules/DC004.md"
+        },
+        {
+            "code": "DC003",
+            "title": "VARCHAR_TRUNCATION",
+            "status": "CONFLICT",
+            "table": "users",
+            "column": "nickname",
+            "line": 13,
+            "message": "users.nickname has values longer than the new limit of 20 characters (the migration connection is not known to use strict mode: ALTER may fail or coerce these values)",
+            "remediation": "Shorten or archive the long values first, or keep the current length.",
+            "docs": "https://github.com/IsmailElbery/laravel-migration-data-check/blob/main/docs/rules/DC003.md"
+        }
+    ]
+}
+--- stderr
+migration:data-check CONFLICT (exit 1)

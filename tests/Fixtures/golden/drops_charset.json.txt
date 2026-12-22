@@ -1,0 +1,51 @@
+exit 2
+--- stdout
+{
+    "schema_version": 1,
+    "file": "database/migrations/drops.php",
+    "status": "REVIEW",
+    "exit_code": 2,
+    "coverage": "complete",
+    "has_errors": false,
+    "errors": [],
+    "operations_detected": 1,
+    "operations_supported": 1,
+    "operations_skipped": 0,
+    "checks_planned": 1,
+    "checks_completed": 1,
+    "summary": {
+        "conflicts": 0,
+        "reviews": 1,
+        "errors": 0,
+        "queries": 15,
+        "elapsed_ms": 0.0
+    },
+    "environment": {
+        "migration_connection": "mysql",
+        "migration_strict_mode": "enabled",
+        "mode_source": "configuration",
+        "mysql_version": "8.x",
+        "replica_lag_seconds": null,
+        "replica_lag_source": "unknown",
+        "snapshot": "repeatable-read, read-only"
+    },
+    "findings": [
+        {
+            "code": "DC004",
+            "title": "CHANGE_DROPS_ATTRIBUTES",
+            "status": "REVIEW",
+            "table": "users",
+            "column": "nickname",
+            "line": 12,
+            "attributes": [
+                "charset",
+                "collation"
+            ],
+            "message": "change() will drop the existing charset, collation on users.nickname",
+            "remediation": "Restate the listed modifiers in the change() chain.",
+            "docs": "https://github.com/IsmailElbery/laravel-migration-data-check/blob/main/docs/rules/DC004.md"
+        }
+    ]
+}
+--- stderr
+migration:data-check REVIEW (exit 2)

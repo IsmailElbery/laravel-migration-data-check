@@ -1,0 +1,28 @@
+exit 1
+--- stdout
+Migration data check: database/migrations/2026_01_01_000001_constrain_users.php
+Status: CONFLICT (exit 1) · coverage complete · 5/5 checks · 3 operations (3 supported, 0 skipped) · 20 queries · 0.0 ms
+
+  REVIEW    DC100 NON_STRICT_SQL_MODE
+            The migration connection would run without strict mode: ALTER may fail or silently coerce values, depending on the operation and the effective session settings
+            Fix: Enable "strict" on the migration connection, or verify the deployment session and review potential coercion.
+            Docs: https://github.com/IsmailElbery/laravel-migration-data-check/blob/main/docs/rules/DC100.md
+  CONFLICT  DC001 UNIQUE_DUPLICATE  line 11
+            users.email has duplicate values under utf8mb4_0900_ai_ci
+            Fix: Review record ownership before merging or changing the duplicate rows, then rerun.
+            Docs: https://github.com/IsmailElbery/laravel-migration-data-check/blob/main/docs/rules/DC001.md
+  CONFLICT  DC002 NOT_NULL_VIOLATION  line 12
+            users.phone becomes NOT NULL (no ->nullable() in the change() chain) and has NULL rows (the migration connection is not known to use strict mode: ALTER may fail or coerce these values)
+            Fix: Run an approved backfill in a separate deployment, or add ->nullable() if NULL is intended.
+            Docs: https://github.com/IsmailElbery/laravel-migration-data-check/blob/main/docs/rules/DC002.md
+  REVIEW    DC004 CHANGE_DROPS_ATTRIBUTES  line 12
+            change() will drop the existing comment on users.phone
+            Fix: Restate the listed modifiers in the change() chain.
+            Docs: https://github.com/IsmailElbery/laravel-migration-data-check/blob/main/docs/rules/DC004.md
+  CONFLICT  DC003 VARCHAR_TRUNCATION  line 13
+            users.nickname has values longer than the new limit of 20 characters (the migration connection is not known to use strict mode: ALTER may fail or coerce these values)
+            Fix: Shorten or archive the long values first, or keep the current length.
+            Docs: https://github.com/IsmailElbery/laravel-migration-data-check/blob/main/docs/rules/DC003.md
+
+Environment: migration connection "mysql" · strict mode disabled (configuration) · snapshot repeatable-read, read-only · replica lag unknown
+--- stderr

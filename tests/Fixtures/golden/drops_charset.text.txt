@@ -1,0 +1,12 @@
+exit 2
+--- stdout
+Migration data check: database/migrations/drops.php
+Status: REVIEW (exit 2) · coverage complete · 1/1 checks · 1 operations (1 supported, 0 skipped) · 15 queries · 0.0 ms
+
+  REVIEW    DC004 CHANGE_DROPS_ATTRIBUTES  line 12
+            change() will drop the existing charset, collation on users.nickname
+            Fix: Restate the listed modifiers in the change() chain.
+            Docs: https://github.com/IsmailElbery/laravel-migration-data-check/blob/main/docs/rules/DC004.md
+
+Environment: migration connection "mysql" · strict mode enabled (configuration) · snapshot repeatable-read, read-only · replica lag unknown
+--- stderr

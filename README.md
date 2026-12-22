@@ -156,6 +156,10 @@ PASS means the implemented checks found no conflicts in the inspected data at th
 | [DC002](docs/rules/DC002.md) | NOT_NULL_VIOLATION | CONFLICT |
 | [DC003](docs/rules/DC003.md) | VARCHAR_TRUNCATION | CONFLICT, or REVIEW for trailing spaces |
 | [DC004](docs/rules/DC004.md) | CHANGE_DROPS_ATTRIBUTES | REVIEW |
+| [DC005](docs/rules/DC005.md) | FOREIGN_KEY_ORPHANS | CONFLICT |
+| [DC006](docs/rules/DC006.md) | INTEGER_OUT_OF_RANGE | CONFLICT |
+| [DC007](docs/rules/DC007.md) | ENUM_VALUE_NOT_ALLOWED | CONFLICT, or REVIEW when values would be rewritten |
+| [DC008](docs/rules/DC008.md) | NEW_COLUMN_ON_EXISTING_ROWS | CONFLICT or REVIEW |
 | [DC010](docs/rules/DC010.md) | UNSUPPORTED_SYNTAX | REVIEW |
 | [DC011](docs/rules/DC011.md) | UNSUPPORTED_SCHEMA | REVIEW |
 | [DC012](docs/rules/DC012.md) | CONNECTION_OVERRIDE | REVIEW |
@@ -166,8 +170,16 @@ PASS means the implemented checks found no conflicts in the inspected data at th
 
 Inside `Schema::table('literal', function (Blueprint $table) { ... })` (or `Schema::connection('literal')->table(...)`):
 
-- `$table->unique('col')` and `$table->unique(['col'])`
-- `$table->string('col', <int>)->change()`, with any of `nullable()`, `default()`, `comment()`, `charset()`, `collation()`
+| Statement | Rules |
+|---|---|
+| `unique('a')`, `unique(['a', 'b'])` | DC001 |
+| `primary('a')`, `primary(['a', 'b'])` | DC001, DC002 |
+| `string('a', <int>)->change()` with `nullable()`, `default()`, `comment()`, `charset()`, `collation()` | DC002, DC003, DC004 |
+| `tinyInteger` ... `bigInteger`, `unsigned*`, with `->unsigned()`, `->autoIncrement()`, then `->change()` | DC002, DC006, DC004 |
+| `enum('a', [...])->change()` | DC002, DC007, DC004 |
+| `foreign('a')->references('id')->on('parents')`, composite, with actions such as `cascadeOnDelete()` | DC005 |
+| a new column: `string('a')`, `date('a')`, `foreignId('a')->constrained()`, with `nullable()`, `default()`, `unique()`, `useCurrent()`... | DC008, DC005 |
+| `timestamps()`, `softDeletes()`, `rememberToken()` | nullable: always safe |
 
 Everything else is reported as [DC010](docs/rules/DC010.md) with a reason. Statements that may change the data the checks read, such as `DB::statement()`, an `if`, or an unknown macro, stop **all** checks for the file: a check after them would describe data that will have changed.
 
@@ -260,7 +272,8 @@ With `--format=github`, findings appear as annotations on the migration's lines.
 
 - MySQL 8 and InnoDB only.
 - One migration file per run. If several pending migrations touch the same table, check them in order against a database where the earlier ones have run.
-- Only the operations listed under [What is analyzed](#what-is-analyzed). Indexes other than single-column `unique`, foreign keys, new columns and type changes other than `string()` are reported, not checked.
+- Only the operations listed under [What is analyzed](#what-is-analyzed). Plain indexes, named unique indexes, `foreignIdFor()`, computed defaults and type changes across families (string to integer, `decimal`, dates) are reported, not checked.
+- Statements in one closure that touch the same column are reported, not checked: Laravel runs column changes before indexes and foreign keys, so a check could read a definition that will no longer exist.
 - The SQL mode is estimated from the migration connection's configuration, not read from the deployment session. See [DC100](docs/rules/DC100.md).
 
 ## Testing

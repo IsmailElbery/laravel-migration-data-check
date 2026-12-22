@@ -2,7 +2,8 @@
 
 namespace IsmailElbery\MigrationDataCheck\Tests\Unit;
 
-use IsmailElbery\MigrationDataCheck\Data\Operation;
+use IsmailElbery\MigrationDataCheck\Data\ColumnChange;
+use IsmailElbery\MigrationDataCheck\Data\UniqueIndex;
 use IsmailElbery\MigrationDataCheck\Parsing\MigrationParser;
 use IsmailElbery\MigrationDataCheck\Parsing\ParsedMigration;
 use IsmailElbery\MigrationDataCheck\Parsing\ParseFailure;
@@ -56,9 +57,11 @@ PHP;
 
         [$email, $phone, $nickname] = $parsed->operations;
 
-        self::assertSame([Operation::UNIQUE, 'users', 'email', 11], [$email->kind, $email->table, $email->column, $email->line]);
-        self::assertSame([Operation::STRING_CHANGE, 'phone', 12, 30, false, []], [$phone->kind, $phone->column, $phone->line, $phone->length, $phone->nullable, $phone->modifiers]);
-        self::assertSame([Operation::STRING_CHANGE, 'nickname', 13, 20, true], [$nickname->kind, $nickname->column, $nickname->line, $nickname->length, $nickname->nullable]);
+        self::assertInstanceOf(UniqueIndex::class, $email);
+        self::assertSame(['users', ['email'], 'email', 11], [$email->table, $email->columns, $email->column, $email->line]);
+        self::assertInstanceOf(ColumnChange::class, $phone);
+        self::assertSame(['string', 'phone', 12, 30, false, []], [$phone->type, $phone->column, $phone->line, $phone->length, $phone->nullable, $phone->modifiers]);
+        self::assertSame(['string', 'nickname', 13, 20, true], [$nickname->type, $nickname->column, $nickname->line, $nickname->length, $nickname->nullable]);
         self::assertTrue($nickname->restates('nullable'));
     }
 
@@ -128,13 +131,13 @@ PHP;
     public function test_column_local_reviews_do_not_block_other_checks(): void
     {
         $parsed = $this->parse($this->migration($this->table(implode("\n", [
-            "            \$table->foreignId('team_id')->constrained();",
-            "            \$table->unique(['email', 'team_id']);",
+            "            \$table->foreignIdFor(Team::class)->constrained();",
+            "            \$table->unique(['email', 'team_id'], 'users_email_team');",
             "            \$table->index('nickname');",
-            "            \$table->foreign('owner_id')->references('id')->on('users');",
+            "            \$table->foreign('owner_id')->references('id')->on('users')->deferrable();",
             "            \$table->string('phone')->change();",
-            "            \$table->integer('age')->change();",
-            "            \$table->unique('email');",
+            "            \$table->float('score')->change();",
+            "            \$table->unique('username');",
         ]))));
 
         self::assertFalse($parsed->blocksProbes);

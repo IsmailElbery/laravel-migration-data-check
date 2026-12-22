@@ -14,6 +14,8 @@ use IsmailElbery\MigrationDataCheck\Data\StrictMode;
 use IsmailElbery\MigrationDataCheck\Environment\ConnectionPolicy;
 use IsmailElbery\MigrationDataCheck\Environment\StrictModeEstimator;
 use IsmailElbery\MigrationDataCheck\Inspection\Inspector;
+use IsmailElbery\MigrationDataCheck\Dialect\Dialect;
+use IsmailElbery\MigrationDataCheck\Inspection\Identifier;
 use IsmailElbery\MigrationDataCheck\Inspection\MetadataReader;
 use IsmailElbery\MigrationDataCheck\Inspection\Outcome;
 use IsmailElbery\MigrationDataCheck\Parsing\MigrationParser;
@@ -102,7 +104,7 @@ final class Analyzer
                 $inspection,
                 $migrationsTable,
                 $migration,
-                fn (MetadataReader $reader) => $this->planner->plan($parsed->operations, $reader, $mode),
+                fn (MetadataReader $reader, Dialect $dialect) => $this->planner->plan($parsed->operations, $reader, $dialect, $mode),
             );
 
             if ($outcome->alreadyApplied) {
@@ -168,6 +170,6 @@ final class Analyzer
     {
         $table = is_array($config) ? ($config['table'] ?? null) : $config;
 
-        return is_string($table) && MetadataReader::validIdentifier($table) ? $table : null;
+        return is_string($table) && Identifier::valid($table) ? $table : null;
     }
 }

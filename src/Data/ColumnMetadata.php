@@ -19,5 +19,8 @@ final readonly class ColumnMetadata
         public bool $hasComment,
         public bool $isGenerated,
         public TableMetadata $table,
+        public string $columnType = '',
+        public bool $unsigned = false,
+        public bool $autoIncrement = false,
     ) {}
 }
