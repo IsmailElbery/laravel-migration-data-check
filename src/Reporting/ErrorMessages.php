@@ -9,7 +9,8 @@ namespace IsmailElbery\MigrationDataCheck\Reporting;
 final class ErrorMessages
 {
     private const MESSAGES = [
-        'INVALID_ARGUMENTS' => 'Invalid options: --file (a migration basename) and --connection are required; --format is text, json or github.',
+        'INVALID_ARGUMENTS' => 'Invalid options: --connection and either --file (a migration basename) or --pending are required; --format is text, json or github.',
+        'SCHEMA_DUMP_NOT_SUPPORTED' => 'No migration has run on the inspected database and a schema dump exists: migrate would load the dump first, which is not analyzed.',
         'FILE_NOT_FOUND' => 'The migration file was not found in database/migrations.',
         'FILE_OUTSIDE_MIGRATIONS' => 'The migration file resolves outside database/migrations.',
         'PARSE_FAILED' => 'The migration is not valid PHP.',

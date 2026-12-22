@@ -105,12 +105,17 @@ The connection must be dedicated: no `read`/`write` split, no table prefix, no p
 ## Usage
 
 ```bash
+# every pending migration, in the order migrate runs them
+php artisan migration:data-check --pending --connection=preflight
+
+# one migration
 php artisan migration:data-check --file=<migration>.php --connection=preflight
 ```
 
 | Option | |
 |---|---|
-| `--file` | **Required.** The basename of one migration in `database/migrations`. Paths are refused. |
+| `--pending` | Check every migration not yet recorded in the migrations table, from `database/migrations` and any path registered with `loadMigrationsFrom()`, in `migrate`'s order. See [Checking all pending migrations](#checking-all-pending-migrations). |
+| `--file` | The basename of one migration in `database/migrations`. Paths are refused. Use either `--file` or `--pending`. |
 | `--connection` | **Required.** The read-only connection used to inspect the data. |
 | `--migration-connection` | The connection the migration will run on. Defaults to `database.default`. **Must match `migrate --database`.** It decides the SQL mode used for predictions and which `$connection` overrides are accepted. |
 | `--format` | `text` (default), `json` or `github`. |
@@ -120,6 +125,16 @@ php artisan migration:data-check --file=<migration>.php --connection=preflight
 `--connection` must point at a copy of the same database that `--migration-connection` will migrate. The package cannot verify that for you.
 
 The report goes to stdout. With `json` and `github`, a one-line summary and any error messages go to stderr, so stdout stays machine-readable.
+
+### Checking all pending migrations
+
+`--pending` reads the migrations table and the migration files inside the same read-only snapshot, then checks each pending file in order. It predicts what the earlier files do where it can:
+
+- A table created by an earlier pending migration (`Schema::create('literal', ...)`) is empty when the later files run. A foreign key to it on a table with rows is a CONFLICT, because every non-NULL value is an orphan.
+- A column changed by an earlier pending migration is not checked again: the check would read a definition that will no longer exist. It is reported as [DC010](docs/rules/DC010.md) `changed_by_earlier_migration`.
+- A file whose statements are not analyzed (for example a `DB::table()->update()` backfill) may change the data. A CONFLICT in a later file becomes a REVIEW with reason `earlier_unanalyzed_migration`: it is true of the current data, but the backfill may fix it.
+
+The run's status is the worst file status. Each file has its own status, coverage and findings in the report, and an error is attributed to the file whose check was running. A project with a schema dump and an empty migrations table is refused with `SCHEMA_DUMP_NOT_SUPPORTED`: `migrate` would load the dump first.
 
 ## Results
 
@@ -168,7 +183,7 @@ PASS means the implemented checks found no conflicts in the inspected data at th
 
 ### What is analyzed
 
-Inside `Schema::table('literal', function (Blueprint $table) { ... })` (or `Schema::connection('literal')->table(...)`):
+`Schema::create('literal', ...)` is checked only for the table already existing ([DC011](docs/rules/DC011.md) `table_exists`); a new table has no rows. Inside `Schema::table('literal', function (Blueprint $table) { ... })` (or `Schema::connection('literal')->table(...)`):
 
 | Statement | Rules |
 |---|---|
@@ -229,6 +244,8 @@ Everything else is reported as [DC010](docs/rules/DC010.md) with a reason. State
 
 Each error has a `phase`, a `code` (for example `PROBE_TIMEOUT`, `ACCESS_DENIED`, `METADATA_CHANGED`), the `rule` and `line` of the check that was running, if any, and a fixed `message`.
 
+With `--pending`, the object has `"mode": "pending"`, the run's `status`, `exit_code`, `coverage`, `errors` and `findings` that concern the whole run (such as DC100), and a `files` list in run order. Each entry of `files` has the single-file fields above except `schema_version`, `environment` and the query count and time, which are given once in `summary` (with a `files` count). An error raised by a file's check also carries that `file`.
+
 ## Running it in CI
 
 > [!CAUTION]
@@ -260,18 +277,17 @@ jobs:
           PREFLIGHT_DB_DATABASE: ${{ secrets.PREFLIGHT_DB_DATABASE }}
           PREFLIGHT_DB_USERNAME: ${{ secrets.PREFLIGHT_DB_USERNAME }}
           PREFLIGHT_DB_PASSWORD: ${{ secrets.PREFLIGHT_DB_PASSWORD }}
-        run: |
-          for file in $(git diff --name-only --diff-filter=A ${{ github.event.before }} ${{ github.sha }} -- database/migrations); do
-            php artisan migration:data-check --file="$(basename "$file")" --connection=preflight --format=github
-          done
+        run: php artisan migration:data-check --pending --connection=preflight --format=github
 ```
+
+The target database must have the same migrations recorded as production, so that `--pending` sees what the next deploy will run.
 
 With `--format=github`, findings appear as annotations on the migration's lines. GitHub shows a limited number of annotations per step, so for long reports use `--format=json` as the source of truth.
 
 ## Limitations
 
 - MySQL 8 and InnoDB only.
-- One migration file per run. If several pending migrations touch the same table, check them in order against a database where the earlier ones have run.
+- With `--pending`, the effect of an earlier pending migration is predicted only for `Schema::create()` and for columns it changes; anything else it does is assumed not to change the data, and a later CONFLICT becomes a REVIEW. See [Checking all pending migrations](#checking-all-pending-migrations).
 - Only the operations listed under [What is analyzed](#what-is-analyzed). Plain indexes, named unique indexes, `foreignIdFor()`, computed defaults and type changes across families (string to integer, `decimal`, dates) are reported, not checked.
 - Statements in one closure that touch the same column are reported, not checked: Laravel runs column changes before indexes and foreign keys, so a check could read a definition that will no longer exist.
 - The SQL mode is estimated from the migration connection's configuration, not read from the deployment session. See [DC100](docs/rules/DC100.md).

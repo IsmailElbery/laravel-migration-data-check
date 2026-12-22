@@ -123,6 +123,18 @@ final class MySqlMetadataReader implements MetadataReader
             && $this->db->table($migrationsTable)->where('migration', $migration)->exists();
     }
 
+    public function ranMigrations(string $migrationsTable): array
+    {
+        $exists = $this->db->selectOne(
+            'SELECT 1 AS present FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?',
+            [$migrationsTable],
+        );
+
+        return $exists === null
+            ? []
+            : array_values(array_map('strval', $this->db->table($migrationsTable)->pluck('migration')->all()));
+    }
+
     /**
      * Every column definition of the given tables, plus their engine and
      * collation, hashed by MySQL. Only the hash leaves the server.

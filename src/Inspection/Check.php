@@ -16,6 +16,7 @@ final readonly class Check
         public string $rule,
         public ?int $line,
         private Closure $run,
+        public ?string $file = null,
     ) {}
 
     /** @return list<Finding> */

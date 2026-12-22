@@ -4,7 +4,8 @@
 
 | Version | Supported |
 |---|---|
-| 0.1.x | ✅ |
+| 0.2.x | ✅ |
+| 0.1.x | ❌ |
 
 Fixes are released for the latest minor version only.
 
@@ -28,7 +29,7 @@ For example, these are security issues:
 
 - A stored value, a password or an exception message appearing in any output
 - A migration that makes the package execute its code, or write to the inspected database
-- A way to make `--file` read a file outside `database/migrations`
+- A way to make `--file` read a file outside `database/migrations`, or `--pending` read a file outside the migration paths Laravel's migrator knows
 
 These are **not** vulnerabilities in this package:
 

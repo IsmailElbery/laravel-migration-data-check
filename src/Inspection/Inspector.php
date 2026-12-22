@@ -53,7 +53,11 @@ final class Inspector
     /**
      * @param  Closure(MetadataReader, Dialect): Plan  $planner
      */
-    public function inspect(string $name, ?string $migrationsTable, string $migration, Closure $planner): Outcome
+    /**
+     * @param  string|null  $migration  the migration to look up in the migrations table, or null
+     *                                  when the planner chooses the files itself (--pending)
+     */
+    public function inspect(string $name, ?string $migrationsTable, ?string $migration, Closure $planner): Outcome
     {
         $errors = [];
         $findings = [];
@@ -87,7 +91,7 @@ final class Inspector
             $phase = 'metadata';
             $reader = $dialect->metadata($db);
 
-            $applied = $migrationsTable !== null && $reader->migrationRecorded($migrationsTable, $migration);
+            $applied = $migrationsTable !== null && $migration !== null && $reader->migrationRecorded($migrationsTable, $migration);
 
             // No early return in this block: the finally clause must always be
             // able to add cleanup errors to the outcome built after it.
@@ -120,7 +124,7 @@ final class Inspector
             if ($code === 'SNAPSHOT_INVALIDATED') {
                 $reliable = false;
             }
-            $errors[] = new InspectionError($phase, $code, $current?->rule, $current?->line);
+            $errors[] = new InspectionError($phase, $code, $current?->rule, $current?->line, $current?->file);
         } finally {
             $rolledBack = false;
             if ($db !== null) {

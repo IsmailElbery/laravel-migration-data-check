@@ -13,5 +13,6 @@ final readonly class InspectionError
         public string $code,
         public ?string $rule = null,
         public ?int $line = null,
+        public ?string $file = null,
     ) {}
 }

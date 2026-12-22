@@ -6,6 +6,7 @@ use Illuminate\Database\Connection;
 use IsmailElbery\MigrationDataCheck\Data\AddColumn;
 use IsmailElbery\MigrationDataCheck\Data\ColumnChange;
 use IsmailElbery\MigrationDataCheck\Data\ColumnMetadata;
+use IsmailElbery\MigrationDataCheck\Data\CreateTable;
 use IsmailElbery\MigrationDataCheck\Data\ForeignKey;
 use IsmailElbery\MigrationDataCheck\Data\IntegerType;
 use IsmailElbery\MigrationDataCheck\Data\Operation;
@@ -47,15 +48,22 @@ final class Planner
     /** @var array<string, string> tables to fingerprint */
     private array $tables = [];
 
+    /** @var array<string, true> tables an earlier pending migration creates: empty at deploy time */
+    private array $newTables = [];
+
     public function __construct(private readonly Probes $probes = new Probes) {}
 
-    /** @param  list<Operation>  $operations */
-    public function plan(array $operations, MetadataReader $reader, Dialect $dialect, StrictMode $mode): Plan
+    /**
+     * @param  list<Operation>  $operations
+     * @param  list<string>  $newTables  tables created by earlier pending migrations
+     */
+    public function plan(array $operations, MetadataReader $reader, Dialect $dialect, StrictMode $mode, array $newTables = []): Plan
     {
         $this->reader = $reader;
         $this->dialect = $dialect;
         $this->mode = $mode;
         $this->tables = [];
+        $this->newTables = array_fill_keys($newTables, true);
 
         $checks = $findings = [];
         $skipped = 0;
@@ -63,12 +71,20 @@ final class Planner
         foreach ($operations as $op) {
             $tables = $this->tables;
 
+            if (isset($this->newTables[$op->table]) && ! $op instanceof CreateTable) {
+                // An empty table: no existing row can conflict.
+                $checks[] = new Check($this->ruleOf($op)->value, $op->line, fn () => []);
+
+                continue;
+            }
+
             try {
                 $planned = match (true) {
                     $op instanceof UniqueIndex => $this->unique($op),
                     $op instanceof ColumnChange => $this->change($op),
                     $op instanceof ForeignKey => $this->foreignKey($op),
                     $op instanceof AddColumn => $this->addColumn($op),
+                    $op instanceof CreateTable => $this->createTable($op),
                 };
             } catch (Skip $skip) {
                 $this->tables = $tables;
@@ -233,6 +249,14 @@ final class Planner
     {
         $table = $this->table($op, $op->table);
         $children = array_map(fn (string $c) => $this->column($op, $table, $op->table, $c), $op->columns);
+
+        if (isset($this->newTables[$op->parentTable])) {
+            // The parent will be empty: every complete key is an orphan.
+            return [new Check(Rule::ForeignKeyOrphans->value, $op->line, fn (Connection $db) => $this->probes->hasNonNull($db, $op->table, $op->columns)
+                ? [Findings::foreignKey($op, $op->parentTable, 'orphans')]
+                : [])];
+        }
+
         $parents = $this->parentColumns($op, $op->parentTable, $op->parentColumns);
 
         return [
@@ -265,7 +289,9 @@ final class Planner
 
         $checks = [];
 
-        if ($op->references !== null) {
+        $emptyParent = $op->references !== null && isset($this->newTables[$op->references[0]]);
+
+        if ($op->references !== null && ! $emptyParent) {
             [$parent, $parentColumn] = $op->references;
             $parents = $this->parentColumns($op, $parent, [$parentColumn]);
             $child = $this->dialect->addedColumn($op, $table);
@@ -283,7 +309,7 @@ final class Planner
             return $checks;
         }
 
-        $checks[] = new Check(Rule::NewColumnOnExistingRows->value, $op->line, function (Connection $db) use ($op, $fill) {
+        $checks[] = new Check(Rule::NewColumnOnExistingRows->value, $op->line, function (Connection $db) use ($op, $fill, $emptyParent) {
             if (! $this->probes->hasRows($db, $op->table)) {
                 return [];
             }
@@ -299,8 +325,8 @@ final class Planner
                 return [Findings::newColumn($op, 'duplicate_fill')];
             }
 
-            if ($op->references !== null && (is_int($key) || is_string($key))
-                && ! $this->probes->parentHasKey($db, $op->references[0], $op->references[1], $key)) {
+            if ($op->references !== null && ($emptyParent || ((is_int($key) || is_string($key))
+                && ! $this->probes->parentHasKey($db, $op->references[0], $op->references[1], $key)))) {
                 return [Findings::newColumn($op, 'missing_parent_key')];
             }
 
@@ -314,7 +340,32 @@ final class Planner
         return $checks;
     }
 
+    /** @return list<Check> */
+    private function createTable(CreateTable $op): array
+    {
+        if (! Identifier::valid($op->table)) {
+            throw Skip::schema('invalid_identifier', $op);
+        }
+
+        if ($this->reader->table($op->table) !== null) {
+            throw Skip::schema('table_exists', $op);
+        }
+
+        // Settled by the catalog alone: the new table holds no existing rows.
+        return [new Check(Rule::UnsupportedSchema->value, $op->line, fn () => [])];
+    }
+
     // ---------------------------------------------------------------- shared
+
+    private function ruleOf(Operation $op): Rule
+    {
+        return match (true) {
+            $op instanceof UniqueIndex => Rule::UniqueDuplicate,
+            $op instanceof ColumnChange => Rule::NotNullViolation,
+            $op instanceof ForeignKey => Rule::ForeignKeyOrphans,
+            default => Rule::NewColumnOnExistingRows,
+        };
+    }
 
     /**
      * Certain failures read from metadata alone: incompatible column types,

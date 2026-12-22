@@ -54,33 +54,16 @@ final class Analyzer
             return self::failed($file, $allowReview, new InspectionError('parse', 'PARSE_FAILED'), $started);
         }
 
-        $targetConfig = $this->config->get("database.connections.{$target}");
+        $context = $this->target($target);
 
-        if (! is_array($targetConfig)) {
-            return self::failed($file, $allowReview, new InspectionError('input', 'TARGET_NOT_CONFIGURED'), $started);
+        if ($context instanceof InspectionError) {
+            return self::failed($file, $allowReview, $context, $started);
         }
 
-        if (($targetConfig['driver'] ?? null) !== 'mysql') {
-            return self::failed($file, $allowReview, new InspectionError('input', 'TARGET_NOT_MYSQL'), $started);
-        }
-
-        $migrationsTable = self::migrationsTable($this->config->get('database.migrations'));
-
-        if ($migrationsTable === null) {
-            return self::failed($file, $allowReview, new InspectionError('input', 'MIGRATIONS_TABLE_UNKNOWN'), $started);
-        }
-
-        $findings = $parsed->findings;
-        $mode = $this->estimator->estimate($targetConfig);
-        $environment = [
-            'migration_connection' => $target,
-            'migration_strict_mode' => $mode->value,
-            'mode_source' => $mode === StrictMode::Unknown ? 'unknown' : 'configuration',
-        ];
-
-        if ($mode !== StrictMode::Enabled) {
-            $findings[] = Findings::nonStrict($mode);
-        }
+        $findings = array_merge($parsed->findings, $context->findings);
+        $mode = $context->mode;
+        $migrationsTable = $context->migrationsTable;
+        $environment = $context->environment;
 
         // Whole-file decisions: no probe runs at all.
         $rejection = $this->policy->decide($parsed->connections, $target);
@@ -88,7 +71,7 @@ final class Analyzer
 
         if ($rejection !== null) {
             $findings[] = $rejection;
-        } elseif (($targetConfig['prefix'] ?? '') !== '') {
+        } elseif ($context->prefixed) {
             $findings[] = Findings::fileUnsupportedSchema('table_prefix');
             $rejected = true;
         }
@@ -104,7 +87,7 @@ final class Analyzer
                 $inspection,
                 $migrationsTable,
                 $migration,
-                fn (MetadataReader $reader, Dialect $dialect) => $this->planner->plan($parsed->operations, $reader, $dialect, $mode),
+                fn (MetadataReader $reader, Dialect $dialect) => $this->planner->plan($parsed->operations, $reader, $dialect, $mode, $parsed->createdTables),
             );
 
             if ($outcome->alreadyApplied) {
@@ -116,10 +99,49 @@ final class Analyzer
     }
 
     /**
+     * Checks the migration connection's configuration and estimates its SQL
+     * mode. Shared by single-file and pending runs.
+     */
+    public function target(string $target): TargetContext|InspectionError
+    {
+        $targetConfig = $this->config->get("database.connections.{$target}");
+
+        if (! is_array($targetConfig)) {
+            return new InspectionError('input', 'TARGET_NOT_CONFIGURED');
+        }
+
+        if (($targetConfig['driver'] ?? null) !== 'mysql') {
+            return new InspectionError('input', 'TARGET_NOT_MYSQL');
+        }
+
+        $migrationsTable = self::migrationsTable($this->config->get('database.migrations'));
+
+        if ($migrationsTable === null) {
+            return new InspectionError('input', 'MIGRATIONS_TABLE_UNKNOWN');
+        }
+
+        $mode = $this->estimator->estimate($targetConfig);
+
+        return new TargetContext(
+            $mode,
+            $migrationsTable,
+            [
+                'migration_connection' => $target,
+                'migration_strict_mode' => $mode->value,
+                'mode_source' => $mode === StrictMode::Unknown ? 'unknown' : 'configuration',
+            ],
+            $mode === StrictMode::Enabled ? [] : [Findings::nonStrict($mode)],
+            ($targetConfig['prefix'] ?? '') !== '',
+        );
+    }
+
+    /**
+     * The one place that decides a file's status and coverage.
+     *
      * @param  list<Finding>  $findings
      * @param  array<string, string|int|null>  $environment
      */
-    private function aggregate(
+    public function aggregate(
         string $file, bool $allowReview, ParsedMigration $parsed, array $findings,
         Outcome $outcome, array $environment, int $started,
     ): InspectionResult {

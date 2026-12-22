@@ -140,6 +140,18 @@ final class Probes
             ->first() !== null;
     }
 
+    /** Rows where every one of the columns is non-NULL: keys a foreign key would check. */
+    public function hasNonNull(Connection $db, string $table, array $columns): bool
+    {
+        $query = $this->probe($db, $table);
+
+        foreach ($columns as $column) {
+            $query->whereNotNull($column);
+        }
+
+        return $query->limit(1)->first() !== null;
+    }
+
     /** Whether the parent has a row with this key: the value new rows would get. */
     public function parentHasKey(Connection $db, string $parent, string $column, string|int $value): bool
     {

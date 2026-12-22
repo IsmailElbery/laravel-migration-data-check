@@ -4,8 +4,12 @@ All notable changes to this package are documented in this file.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-22
+
 ### Added
 
+- `--pending`: checks every pending migration, in the order `migrate` runs them, in one snapshot. Tables created by earlier pending migrations are treated as empty; columns they change are reported, not checked; a CONFLICT after an unanalyzed earlier migration becomes a REVIEW (`earlier_unanalyzed_migration`). JSON reports `"mode": "pending"` and a `files` list; errors carry a `file`.
+- `Schema::create('literal', ...)` is analyzed: it is reported only when the table already exists (`table_exists`).
 - DC005 FOREIGN_KEY_ORPHANS: `foreign()->references()->on()` and `foreignId()->constrained()` are checked for orphan rows, incompatible column types and parent keys MySQL 8.4 refuses.
 - DC006 INTEGER_OUT_OF_RANGE: `change()` to a smaller or unsigned integer type.
 - DC007 ENUM_VALUE_NOT_ALLOWED: `enum()->change()` with values missing from the list (CONFLICT), or values MySQL would silently rewrite by case, accents or trailing spaces (REVIEW).
@@ -30,5 +34,6 @@ All notable changes to this package are documented in this file.
 - `text`, `json` (schema version 1) and `github` output formats; exit codes 0 PASS, 1 CONFLICT, 2 REVIEW, 3 ERROR.
 - Laravel 12 and 13, PHP 8.2 – 8.5, MySQL 8.
 
-[Unreleased]: https://github.com/IsmailElbery/laravel-migration-data-check/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/IsmailElbery/laravel-migration-data-check/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/IsmailElbery/laravel-migration-data-check/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/IsmailElbery/laravel-migration-data-check/releases/tag/v0.1.0

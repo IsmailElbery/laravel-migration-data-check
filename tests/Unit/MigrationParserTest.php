@@ -3,6 +3,7 @@
 namespace IsmailElbery\MigrationDataCheck\Tests\Unit;
 
 use IsmailElbery\MigrationDataCheck\Data\ColumnChange;
+use IsmailElbery\MigrationDataCheck\Data\CreateTable;
 use IsmailElbery\MigrationDataCheck\Data\UniqueIndex;
 use IsmailElbery\MigrationDataCheck\Parsing\MigrationParser;
 use IsmailElbery\MigrationDataCheck\Parsing\ParsedMigration;
@@ -236,13 +237,19 @@ PHP;
         self::assertSame([], $null->connections);
     }
 
-    public function test_schema_create_is_reviewed_but_schema_drop_blocks(): void
+    public function test_schema_create_is_an_operation_but_schema_drop_blocks(): void
     {
         $create = $this->parse($this->migration("        Schema::create('teams', function (Blueprint \$table) {\n            \$table->id();\n        });"));
+        $dynamic = $this->parse($this->migration("        Schema::create(\$name, function (Blueprint \$table) {\n            \$table->id();\n        });"));
         $drop = $this->parse($this->migration("        Schema::dropIfExists('teams');"));
 
         self::assertFalse($create->blocksProbes);
-        self::assertSame(['schema_operation'], $this->reasons($create));
+        self::assertSame([], $this->reasons($create));
+        self::assertInstanceOf(CreateTable::class, $create->operations[0]);
+        self::assertSame(['teams'], $create->createdTables);
+        self::assertSame([1, 1], [$create->detected, $create->supported]);
+
+        self::assertSame(['schema_operation'], $this->reasons($dynamic));
         self::assertTrue($drop->blocksProbes);
     }
 

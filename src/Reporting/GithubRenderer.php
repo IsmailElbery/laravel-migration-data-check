@@ -2,7 +2,9 @@
 
 namespace IsmailElbery\MigrationDataCheck\Reporting;
 
+use Closure;
 use IsmailElbery\MigrationDataCheck\Data\InspectionResult;
+use IsmailElbery\MigrationDataCheck\Data\PendingResult;
 use IsmailElbery\MigrationDataCheck\Data\Severity;
 use IsmailElbery\MigrationDataCheck\Rules\Rule;
 
@@ -35,10 +37,38 @@ final class GithubRenderer
         return $lines === [] ? '' : implode("\n", $lines)."\n";
     }
 
-    private function command(string $level, string $path, ?int $line, string $title, string $message): string
+    /**
+     * Annotations on every pending file; findings and errors about the whole
+     * run are annotations without a file.
+     *
+     * @param  Closure(string): string  $pathFor  report path => repository-relative path
+     */
+    public function renderPending(PendingResult $result, Closure $pathFor): string
     {
-        $properties = ['file='.self::property($path)];
-        if ($line !== null) {
+        $out = '';
+
+        foreach ($result->files as $file) {
+            $out .= $this->render($file, $pathFor($file->file));
+        }
+
+        $lines = [];
+        foreach ($result->findings as $finding) {
+            $lines[] = $this->command(
+                $finding->severity === Severity::Review ? 'warning' : 'error', null, null,
+                $finding->code.' '.Rule::from($finding->code)->title(), $finding->message.'. '.$finding->remediation,
+            );
+        }
+        foreach ($result->errors as $error) {
+            $lines[] = $this->command('error', null, null, 'ERROR '.$error->code, ErrorMessages::for($error->code));
+        }
+
+        return $out.($lines === [] ? '' : implode("\n", $lines)."\n");
+    }
+
+    private function command(string $level, ?string $path, ?int $line, string $title, string $message): string
+    {
+        $properties = $path === null ? [] : ['file='.self::property($path)];
+        if ($line !== null && $path !== null) {
             $properties[] = 'line='.$line;
         }
         $properties[] = 'title='.self::property($title);

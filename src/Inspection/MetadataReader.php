@@ -28,6 +28,14 @@ interface MetadataReader
     public function migrationRecorded(string $migrationsTable, string $migration): bool;
 
     /**
+     * Names already recorded in the migrations table; empty when the table
+     * does not exist.
+     *
+     * @return list<string>
+     */
+    public function ranMigrations(string $migrationsTable): array;
+
+    /**
      * A hash of the metadata the checks depend on, computed by the server.
      *
      * @param  list<string>  $tables

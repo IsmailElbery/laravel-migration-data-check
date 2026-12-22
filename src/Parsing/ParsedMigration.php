@@ -15,6 +15,8 @@ final readonly class ParsedMigration
      * @param  int  $detected  statements found in up()
      * @param  int  $supported  statements matching a supported operation (including deferred ones)
      * @param  int  $deferred  supported operations not checked because another statement changes the same column
+     * @param  list<string>  $touched  "table.column" (column lowercased) of every column a statement changes or indexes
+     * @param  list<string>  $createdTables  tables created by Schema::create() with a literal name
      */
     public function __construct(
         public array $operations,
@@ -24,5 +26,7 @@ final readonly class ParsedMigration
         public int $detected,
         public int $supported,
         public int $deferred,
+        public array $touched = [],
+        public array $createdTables = [],
     ) {}
 }

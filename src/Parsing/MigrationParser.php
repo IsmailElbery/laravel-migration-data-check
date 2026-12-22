@@ -6,6 +6,7 @@ use IsmailElbery\MigrationDataCheck\Data\Finding;
 use Illuminate\Support\Stringable;
 use IsmailElbery\MigrationDataCheck\Data\AddColumn;
 use IsmailElbery\MigrationDataCheck\Data\ColumnChange;
+use IsmailElbery\MigrationDataCheck\Data\CreateTable;
 use IsmailElbery\MigrationDataCheck\Data\ForeignKey;
 use IsmailElbery\MigrationDataCheck\Data\IntegerType;
 use IsmailElbery\MigrationDataCheck\Data\Operation;
@@ -104,6 +105,9 @@ final class MigrationParser
     /** @var array<string, int> statements touching table.column */
     private array $touches = [];
 
+    /** @var list<string> */
+    private array $created = [];
+
     private bool $blocks = false;
 
     private int $detected = 0;
@@ -114,7 +118,7 @@ final class MigrationParser
 
     public function parse(string $source, string $file): ParsedMigration
     {
-        $this->findings = $this->operations = $this->connections = $this->touches = [];
+        $this->findings = $this->operations = $this->connections = $this->touches = $this->created = [];
         $this->blocks = false;
         $this->detected = $this->supported = 0;
         $this->file = $file;
@@ -272,8 +276,14 @@ final class MigrationParser
         if ($expr !== null && $this->isSchemaCall($expr)) {
             $method = $this->schemaMethod($expr);
 
-            if ($method === 'create') {
-                // A new table holds no existing rows.
+            $created = $method === 'create' ? $this->schemaCreateTable($expr) : null;
+
+            if ($created !== null) {
+                // A new table holds no existing rows: only its existence is checked.
+                $this->created[] = $created;
+                $this->operations[] = new CreateTable($created, $this->file, $line);
+                $this->supported++;
+            } elseif ($method === 'create') {
                 $this->findings[] = Findings::unsupportedSyntax('schema_operation', $line);
             } else {
                 $this->block('schema_operation', $line);
@@ -315,6 +325,18 @@ final class MigrationParser
         }
 
         return [$this->literalString($args[0]), $args[1], $connection];
+    }
+
+    /** The literal table of Schema::create('table', ...), or null. */
+    private function schemaCreateTable(Expr $expr): ?string
+    {
+        if (! $expr instanceof Expr\StaticCall) {
+            return null;
+        }
+
+        $args = $this->args($expr);
+
+        return $args !== null && isset($args[0]) ? $this->literalString($args[0]) : null;
     }
 
     private function isSchemaCall(Expr $expr): bool
@@ -915,6 +937,12 @@ final class MigrationParser
         $deferred = 0;
 
         foreach ($this->operations as $op) {
+            if ($op instanceof CreateTable) {
+                $operations[] = $op;
+
+                continue;
+            }
+
             $columns = $op instanceof UniqueIndex || $op instanceof ForeignKey ? $op->columns : [$op->column];
             $twice = array_filter($columns, fn (string $c) => $this->touches[$op->table.'.'.strtolower($c)] > 1);
 
@@ -933,6 +961,7 @@ final class MigrationParser
         return new ParsedMigration(
             $operations, $this->findings, $this->connections, $this->blocks,
             $this->detected, $this->supported, $deferred,
+            array_keys($this->touches), $this->created,
         );
     }
 
