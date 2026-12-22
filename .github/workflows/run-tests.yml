@@ -1,0 +1,82 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# The tests use a throwaway MySQL service and no secrets.
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        stack:
+          - { php: '8.2', laravel: '12.*', testbench: '10.*' }
+          - { php: '8.3', laravel: '12.*', testbench: '10.*' }
+          - { php: '8.3', laravel: '13.*', testbench: '11.*' }
+          - { php: '8.4', laravel: '13.*', testbench: '11.*' }
+          - { php: '8.5', laravel: '13.*', testbench: '11.*' }
+        stability: [prefer-lowest, prefer-stable]
+
+    name: PHP ${{ matrix.stack.php }} - Laravel ${{ matrix.stack.laravel }} - ${{ matrix.stability }}
+
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+          MYSQL_DATABASE: mdc_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.stack.php }}
+          extensions: dom, curl, libxml, mbstring, pdo, pdo_mysql
+          coverage: none
+
+      - name: Validate composer.json
+        run: composer validate --strict
+
+      # Old releases installed by prefer-lowest can have security advisories,
+      # and Composer refuses them by default. Allow it in CI only, to test
+      # compatibility; applications installing this package are unaffected.
+      - name: Allow packages with security advisories (CI only)
+        if: matrix.stability == 'prefer-lowest'
+        run: composer config policy.advisories.block false
+
+      - name: Install dependencies
+        run: |
+          composer require "laravel/framework:${{ matrix.stack.laravel }}" "orchestra/testbench:${{ matrix.stack.testbench }}" --dev --no-interaction --no-update
+          composer update --${{ matrix.stability }} --prefer-dist --no-interaction --no-progress
+
+      - name: Show installed versions
+        run: |
+          for package in laravel/framework orchestra/testbench phpunit/phpunit nikic/php-parser; do
+            composer show "$package" | grep -E '^(name|versions) +:'
+          done
+
+      - name: Run tests
+        env:
+          MDC_MYSQL_HOST: 127.0.0.1
+          MDC_MYSQL_PORT: 3306
+          MDC_MYSQL_DATABASE: mdc_test
+          MDC_MYSQL_USERNAME: root
+        run: vendor/bin/phpunit --fail-on-skipped

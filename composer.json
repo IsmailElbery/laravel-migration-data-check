@@ -1,0 +1,55 @@
+{
+    "name": "ismailelbery/laravel-migration-data-check",
+    "description": "Check existing MySQL rows against the constraints a Laravel migration proposes, without running the migration.",
+    "keywords": ["laravel", "migrations", "mysql", "ci", "database", "unique", "not-null", "preflight"],
+    "type": "library",
+    "homepage": "https://github.com/IsmailElbery/laravel-migration-data-check",
+    "license": "MIT",
+    "authors": [
+        {
+            "name": "Ismail Elbery"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/IsmailElbery/laravel-migration-data-check/issues",
+        "source": "https://github.com/IsmailElbery/laravel-migration-data-check"
+    },
+    "require": {
+        "php": "^8.2",
+        "ext-pdo": "*",
+        "ext-pdo_mysql": "*",
+        "illuminate/console": "^12.0|^13.0",
+        "illuminate/database": "^12.0|^13.0",
+        "illuminate/support": "^12.0|^13.0",
+        "nikic/php-parser": "^5.0"
+    },
+    "require-dev": {
+        "orchestra/testbench": "^10.0|^11.0",
+        "phpunit/phpunit": "^11.5|^12.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "IsmailElbery\\MigrationDataCheck\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "IsmailElbery\\MigrationDataCheck\\Tests\\": "tests/"
+        }
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "IsmailElbery\\MigrationDataCheck\\DataCheckServiceProvider"
+            ]
+        }
+    },
+    "scripts": {
+        "test": "phpunit"
+    },
+    "config": {
+        "sort-packages": true
+    },
+    "minimum-stability": "stable",
+    "prefer-stable": true
+}

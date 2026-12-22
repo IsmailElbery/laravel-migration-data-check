@@ -1,0 +1,44 @@
+<?php
+
+namespace IsmailElbery\MigrationDataCheck\Reporting;
+
+/**
+ * Fixed, human-readable text for each error code. Nothing here comes from an
+ * exception message.
+ */
+final class ErrorMessages
+{
+    private const MESSAGES = [
+        'INVALID_ARGUMENTS' => 'Invalid options: --file (a migration basename) and --connection are required; --format is text, json or github.',
+        'FILE_NOT_FOUND' => 'The migration file was not found in database/migrations.',
+        'FILE_OUTSIDE_MIGRATIONS' => 'The migration file resolves outside database/migrations.',
+        'PARSE_FAILED' => 'The migration is not valid PHP.',
+        'TARGET_NOT_CONFIGURED' => 'The migration connection is not defined in config/database.php.',
+        'TARGET_NOT_MYSQL' => 'The migration connection does not use the mysql driver.',
+        'MIGRATIONS_TABLE_UNKNOWN' => 'config("database.migrations") does not name a valid migrations table.',
+        'CONNECTION_NOT_CONFIGURED' => 'The inspection connection is not defined in config/database.php.',
+        'UNSUPPORTED_DRIVER' => 'The inspection connection must use the mysql driver (MariaDB is not supported).',
+        'UNSUPPORTED_CONNECTION_CONFIG' => 'The inspection connection must be dedicated: no read/write split, table prefix or persistent connection.',
+        'UNSUPPORTED_SERVER' => 'The inspected server must be MySQL 8.0 or later.',
+        'CONNECTION_FAILED' => 'Could not connect to the inspected database.',
+        'CONNECTION_LOST' => 'The inspection connection was lost; it is never retried. Rerun the check.',
+        'ACCESS_DENIED' => 'The inspection account lacks a privilege it needs (SELECT on the data, the migrations table and information_schema).',
+        'SETUP_FAILED' => 'The inspection session could not be set up.',
+        'METADATA_FAILED' => 'Reading the table metadata failed.',
+        'SNAPSHOT_FAILED' => 'The read-only snapshot could not be started.',
+        'PROBE_FAILED' => 'A check query failed.',
+        'PROBE_TIMEOUT' => 'A check query exceeded max_execution_time. Run against a replica or copy with more headroom, or check the indexes.',
+        'LOCK_WAIT_TIMEOUT' => 'The inspector waited too long for a metadata lock: DDL is running on the table. Rerun when it finishes, preferably on a replica.',
+        'SNAPSHOT_INVALIDATED' => 'The table definition changed during the check. Rerun: no data change is needed.',
+        'METADATA_CHANGED' => 'The table metadata changed while the check ran, so the results may be unreliable. Rerun: no data change is needed.',
+        'METADATA_RECHECK_FAILED' => 'The metadata could not be re-read after the check.',
+        'ROLLBACK_FAILED' => 'The read-only snapshot could not be rolled back cleanly. Results read inside it remain valid.',
+        'PURGE_FAILED' => 'The inspection connection could not be closed cleanly.',
+        'INTERNAL_ERROR' => 'Unexpected internal error.',
+    ];
+
+    public static function for(string $code): string
+    {
+        return self::MESSAGES[$code] ?? self::MESSAGES['INTERNAL_ERROR'];
+    }
+}
