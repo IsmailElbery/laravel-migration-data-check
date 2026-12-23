@@ -4,8 +4,8 @@
 
 | Version | Supported |
 |---|---|
-| 0.3.x | ✅ |
-| < 0.3 | ❌ |
+| 0.4.x | ✅ |
+| < 0.4 | ❌ |
 
 Fixes are released for the latest minor version only.
 
