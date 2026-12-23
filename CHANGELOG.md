@@ -4,6 +4,8 @@ All notable changes to this package are documented in this file.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-23
+
 ### Added
 
 - `migration:drift --connection=preflight --against=reference`: compares the real database with one built by `migrate` from the migration files, and reports extra, missing and different tables, columns, indexes (matched by columns, not name) and foreign keys. Read-only and catalog-only; default values and comments are never read into the report, only whether a default is present. Migrations recorded in only one of the two databases are listed. Formats `text`, `json` (`"command": "drift"`) and `github`; exit 0, 1 (drift, or 0 with `--allow-drift`) or 3. See [docs/drift.md](docs/drift.md).
@@ -67,7 +69,8 @@ All notable changes to this package are documented in this file.
 - `text`, `json` (schema version 1) and `github` output formats; exit codes 0 PASS, 1 CONFLICT, 2 REVIEW, 3 ERROR.
 - Laravel 12 and 13, PHP 8.2 – 8.5, MySQL 8.
 
-[Unreleased]: https://github.com/IsmailElbery/laravel-migration-data-check/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/IsmailElbery/laravel-migration-data-check/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/IsmailElbery/laravel-migration-data-check/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/IsmailElbery/laravel-migration-data-check/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/IsmailElbery/laravel-migration-data-check/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/IsmailElbery/laravel-migration-data-check/compare/v0.1.0...v0.2.0
