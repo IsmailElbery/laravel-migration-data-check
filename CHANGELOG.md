@@ -4,6 +4,8 @@ All notable changes to this package are documented in this file.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-23
+
 ### Added
 
 - PostgreSQL 14+ (tested on 14 and 17), with the same guarantees as MySQL: one read-only repeatable-read snapshot, `statement_timeout` and a shorter `lock_timeout`, a catalog fingerprint before and after (including `relfilenode`, so a `TRUNCATE` or table rewrite is caught), and no data in any output. Every rule is checked against real migrations on PostgreSQL; see "PostgreSQL" in the README for where results differ.
@@ -47,6 +49,7 @@ All notable changes to this package are documented in this file.
 - `text`, `json` (schema version 1) and `github` output formats; exit codes 0 PASS, 1 CONFLICT, 2 REVIEW, 3 ERROR.
 - Laravel 12 and 13, PHP 8.2 – 8.5, MySQL 8.
 
-[Unreleased]: https://github.com/IsmailElbery/laravel-migration-data-check/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/IsmailElbery/laravel-migration-data-check/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/IsmailElbery/laravel-migration-data-check/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/IsmailElbery/laravel-migration-data-check/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/IsmailElbery/laravel-migration-data-check/releases/tag/v0.1.0
