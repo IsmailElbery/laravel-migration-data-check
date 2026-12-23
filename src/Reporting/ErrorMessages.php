@@ -9,7 +9,7 @@ namespace IsmailElbery\MigrationDataCheck\Reporting;
 final class ErrorMessages
 {
     private const MESSAGES = [
-        'INVALID_ARGUMENTS' => 'Invalid options: --connection and either --file (a migration basename) or --pending are required; --format is text, json or github.',
+        'INVALID_ARGUMENTS' => 'Invalid options. migration:data-check needs --connection and either --file (a migration basename) or --pending; migration:drift needs --connection and --against, and --ignore-table takes table names with * or ? wildcards. --format is text, json or github.',
         'SCHEMA_DUMP_NOT_SUPPORTED' => 'No migration has run on the inspected database and a schema dump exists: migrate would load the dump first, which is not analyzed.',
         'FILE_NOT_FOUND' => 'The migration file was not found in database/migrations.',
         'FILE_OUTSIDE_MIGRATIONS' => 'The migration file resolves outside database/migrations.',
@@ -17,6 +17,8 @@ final class ErrorMessages
         'TARGET_NOT_CONFIGURED' => 'The migration connection is not defined in config/database.php.',
         'TARGET_UNSUPPORTED_DRIVER' => 'The migration connection must use the mysql or pgsql driver.',
         'DRIVER_MISMATCH' => 'The inspection connection and the migration connection use different drivers; --connection must point at a copy of the database the migration will run on.',
+        'SAME_CONNECTION' => 'migration:drift needs two different connections: --connection (the inspected database) and --against (a database built by migrate from the files).',
+        'GENERATE_FAILED' => 'The migration file could not be created in database/migrations: a file with that name already exists, or the directory is not writable. Nothing was overwritten.',
         'MIGRATIONS_TABLE_UNKNOWN' => 'config("database.migrations") does not name a valid migrations table.',
         'CONNECTION_NOT_CONFIGURED' => 'The inspection connection is not defined in config/database.php.',
         'UNSUPPORTED_DRIVER' => 'The inspection connection must use the mysql or pgsql driver (MariaDB is not supported).',

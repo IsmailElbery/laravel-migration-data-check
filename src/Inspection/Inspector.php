@@ -9,6 +9,7 @@ use IsmailElbery\MigrationDataCheck\Data\Finding;
 use IsmailElbery\MigrationDataCheck\Data\InspectionError;
 use IsmailElbery\MigrationDataCheck\Dialect\Dialect;
 use IsmailElbery\MigrationDataCheck\Dialect\Dialects;
+use IsmailElbery\MigrationDataCheck\Drift\SchemaRead;
 use Throwable;
 
 /**
@@ -160,6 +161,65 @@ final class Inspector
         }
 
         return $this->outcome($findings, $errors, $planned, $completed, $skipped, $queries, $reliable, $applied, $environment);
+    }
+
+    /**
+     * migration:drift: the whole catalog and the migration history of one
+     * connection, read inside one read-only snapshot. Same connection rules,
+     * session limits, error codes and cleanup as inspect(); no row is read.
+     */
+    public function readSchema(string $name, string $migrationsTable): SchemaRead
+    {
+        $errors = [];
+        $environment = [];
+        $schema = null;
+        $migrations = [];
+        $phase = 'setup';
+        /** @var Connection|null $db */
+        $db = null;
+        $dialect = null;
+
+        try {
+            $dialect = $this->dialectFor(config("database.connections.{$name}"));
+
+            $this->manager->purge($name);
+            $db = $this->manager->connection($name);
+            $db->setReconnector(static function () {
+                throw new InspectionFailure('CONNECTION_LOST');
+            });
+
+            $environment += $dialect->setUpSession($db, $this->maxExecutionTimeMs, $this->lockWaitTimeout);
+
+            $phase = 'snapshot';
+            $environment['snapshot'] = $dialect->beginSnapshot($db);
+
+            $phase = 'metadata';
+            $reader = $dialect->metadata($db);
+            $migrations = $reader->ranMigrations($migrationsTable);
+            $schema = $reader->schema();
+        } catch (Throwable $e) {
+            if ($e instanceof InspectionFailure) {
+                $environment += $e->environment;
+            }
+            $schema = null;
+            $errors[] = new InspectionError($phase, self::classify($e, $phase, $dialect));
+        } finally {
+            if ($db !== null) {
+                try {
+                    $dialect->rollback($db);
+                } catch (Throwable) {
+                    $errors[] = new InspectionError('cleanup', 'ROLLBACK_FAILED');
+                }
+            }
+
+            try {
+                $this->manager->purge($name);
+            } catch (Throwable) {
+                $errors[] = new InspectionError('cleanup', 'PURGE_FAILED');
+            }
+        }
+
+        return new SchemaRead($schema, $migrations, $environment, $errors);
     }
 
     public static function classify(Throwable $e, string $phase, ?Dialect $dialect = null): string

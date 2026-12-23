@@ -5,6 +5,11 @@ namespace IsmailElbery\MigrationDataCheck\Dialect\MySql;
 use Illuminate\Database\Connection;
 use IsmailElbery\MigrationDataCheck\Data\ColumnMetadata;
 use IsmailElbery\MigrationDataCheck\Data\TableMetadata;
+use IsmailElbery\MigrationDataCheck\Drift\ColumnSchema;
+use IsmailElbery\MigrationDataCheck\Drift\ForeignKeySchema;
+use IsmailElbery\MigrationDataCheck\Drift\IndexSchema;
+use IsmailElbery\MigrationDataCheck\Drift\Schema;
+use IsmailElbery\MigrationDataCheck\Drift\TableSchema;
 use IsmailElbery\MigrationDataCheck\Inspection\MetadataReader;
 
 /**
@@ -171,5 +176,82 @@ final class MySqlMetadataReader implements MetadataReader
         );
 
         return $columns->h.':'.$tablesHash->h;
+    }
+
+    public function schema(): Schema
+    {
+        $columns = $indexes = $fks = [];
+
+        // COLUMN_DEFAULT is only tested, never selected.
+        foreach ($this->db->select(
+            "SELECT TABLE_NAME AS t, COLUMN_NAME AS name, COLUMN_TYPE AS type, IS_NULLABLE = 'YES' AS nullable,
+                    COLUMN_DEFAULT IS NOT NULL AS has_default, EXTRA AS extra,
+                    CHARACTER_SET_NAME AS charset, COLLATION_NAME AS collation
+             FROM information_schema.COLUMNS
+             WHERE TABLE_SCHEMA = DATABASE()
+             ORDER BY TABLE_NAME, ORDINAL_POSITION"
+        ) as $row) {
+            $extra = strtolower((string) $row->extra);
+            $columns[$row->t][] = new ColumnSchema(
+                (string) $row->name, strtolower((string) $row->type), (bool) $row->nullable, (bool) $row->has_default,
+                str_contains($extra, 'auto_increment'),
+                str_contains($extra, 'generated') && ! str_contains($extra, 'default_generated'),
+                str_contains($extra, 'on update'),
+                $row->charset, $row->collation,
+            );
+        }
+
+        foreach ($this->db->select(
+            'SELECT TABLE_NAME AS t, INDEX_NAME AS name, NON_UNIQUE AS non_unique, COLUMN_NAME AS col
+             FROM information_schema.STATISTICS
+             WHERE TABLE_SCHEMA = DATABASE()
+             ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX'
+        ) as $row) {
+            $indexes[$row->t][$row->name]['unique'] = (int) $row->non_unique === 0;
+            $indexes[$row->t][$row->name]['columns'][] = (string) ($row->col ?? '');
+        }
+
+        foreach ($this->db->select(
+            'SELECT k.TABLE_NAME AS t, k.CONSTRAINT_NAME AS name, k.COLUMN_NAME AS col,
+                    k.REFERENCED_TABLE_NAME AS parent, k.REFERENCED_COLUMN_NAME AS parent_col,
+                    r.DELETE_RULE AS on_delete, r.UPDATE_RULE AS on_update
+             FROM information_schema.KEY_COLUMN_USAGE k
+             JOIN information_schema.REFERENTIAL_CONSTRAINTS r
+               ON r.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA AND r.CONSTRAINT_NAME = k.CONSTRAINT_NAME AND r.TABLE_NAME = k.TABLE_NAME
+             WHERE k.TABLE_SCHEMA = DATABASE() AND k.REFERENCED_TABLE_NAME IS NOT NULL
+             ORDER BY k.TABLE_NAME, k.CONSTRAINT_NAME, k.ORDINAL_POSITION'
+        ) as $row) {
+            $fk = &$fks[$row->t][$row->name];
+            $fk['parent'] = (string) $row->parent;
+            $fk['on_delete'] = strtolower((string) $row->on_delete);
+            $fk['on_update'] = strtolower((string) $row->on_update);
+            $fk['columns'][] = (string) $row->col;
+            $fk['parent_columns'][] = (string) $row->parent_col;
+            unset($fk);
+        }
+
+        $tables = [];
+        foreach ($this->db->select(
+            "SELECT TABLE_NAME AS t, ENGINE AS engine, TABLE_COLLATION AS collation
+             FROM information_schema.TABLES
+             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'"
+        ) as $row) {
+            $t = $row->t;
+            $tables[] = new TableSchema(
+                (string) $t,
+                $columns[$t] ?? [],
+                array_map(
+                    fn (string $name, array $i) => new IndexSchema($name, $i['columns'], $i['unique'], $name === 'PRIMARY'),
+                    array_keys($indexes[$t] ?? []), $indexes[$t] ?? [],
+                ),
+                array_map(
+                    fn (string $name, array $f) => new ForeignKeySchema($name, $f['columns'], $f['parent'], $f['parent_columns'], $f['on_delete'], $f['on_update']),
+                    array_keys($fks[$t] ?? []), $fks[$t] ?? [],
+                ),
+                ['engine' => $row->engine, 'collation' => $row->collation],
+            );
+        }
+
+        return Schema::of($tables);
     }
 }

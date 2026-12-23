@@ -4,6 +4,15 @@ All notable changes to this package are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- `migration:drift --connection=preflight --against=reference`: compares the real database with one built by `migrate` from the migration files, and reports extra, missing and different tables, columns, indexes (matched by columns, not name) and foreign keys. Read-only and catalog-only; default values and comments are never read into the report, only whether a default is present. Migrations recorded in only one of the two databases are listed. Formats `text`, `json` (`"command": "drift"`) and `github`; exit 0, 1 (drift, or 0 with `--allow-drift`) or 3. See [docs/drift.md](docs/drift.md).
+- `migration:drift --generate`: writes one migration, never run, that adopts the objects found only in the inspected database. Every step is guarded (`hasTable`, `hasColumn`, `hasIndex`, existing foreign keys), so it is a no-op there; nothing is dropped and no file is overwritten. Defaults, generated columns and unmapped types are TODO comments; missing and different objects are described, not changed.
+
+### Fixed
+
+- README: named unique indexes were still listed as not checked; they are checked since 0.4.0.
+
 ## [0.4.0] - 2026-12-23
 
 ### Added

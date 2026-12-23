@@ -4,6 +4,7 @@ namespace IsmailElbery\MigrationDataCheck\Inspection;
 
 use IsmailElbery\MigrationDataCheck\Data\ColumnMetadata;
 use IsmailElbery\MigrationDataCheck\Data\TableMetadata;
+use IsmailElbery\MigrationDataCheck\Drift\Schema;
 
 /**
  * Reads catalog facts with names bound as values. Returns facts as booleans
@@ -41,4 +42,11 @@ interface MetadataReader
      * @param  list<string>  $tables
      */
     public function fingerprint(array $tables): string;
+
+    /**
+     * Every base table of the inspected schema, with its columns, indexes
+     * and foreign keys, for migration:drift. Catalog only: no row, default
+     * value or comment is read.
+     */
+    public function schema(): Schema;
 }

@@ -320,11 +320,33 @@ The target database must have the same migrations recorded as production, so tha
 
 With `--format=github`, findings appear as annotations on the migration's lines. GitHub shows a limited number of annotations per step, so for long reports use `--format=json` as the source of truth.
 
+## Schema drift
+
+The checks assume the inspected database matches its migration history. `migration:drift` verifies that: it compares the real database with one built only from the migration files, and reports tables, columns, indexes and foreign keys that differ.
+
+```bash
+php artisan migration:drift --connection=preflight --against=reference
+```
+
+```text
+Status: DRIFT (exit 1) · 41 tables compared · 3 differences
+
+  EXTRA      table        audit_logs  not created by any migration
+  EXTRA      column       users.legacy_code  varchar(40)
+  DIFFERENT  column       users.phone  type varchar(30), expected varchar(20)
+```
+
+Read-only and catalog-only, like the data check; default values and comments are never shown. Index names are ignored: indexes are matched by their columns. Exit codes: 0 no drift, 1 drift (0 with `--allow-drift`), 3 error.
+
+With `--generate`, it also writes a migration (never run) that adopts the extra tables, columns, indexes and foreign keys. Each step is guarded with `hasTable` / `hasColumn` / `hasIndex`, so it does nothing on the inspected database. Defaults, generated columns and types without a Blueprint method become TODO comments, and missing or different objects are only described: which side is right is your decision.
+
+See [docs/drift.md](docs/drift.md) for what is compared, the generated file, the JSON format and a CI example.
+
 ## Limitations
 
 - MySQL 8 with InnoDB, and PostgreSQL 14+. On PostgreSQL, schema-qualified table names (`Schema::table('billing.invoices', ...)`) are not analyzed.
 - With `--pending`, the effect of an earlier pending migration is predicted only for `Schema::create()` and for columns it changes; anything else it does is assumed not to change the data, and a later CONFLICT becomes a REVIEW. See [Checking all pending migrations](#checking-all-pending-migrations).
-- Only the operations listed under [What is analyzed](#what-is-analyzed). Plain indexes, named unique indexes, `foreignIdFor()`, computed defaults and type changes across families (string to integer, `decimal`, dates) are reported, not checked.
+- Only the operations listed under [What is analyzed](#what-is-analyzed). Plain indexes, `foreignIdFor()`, computed defaults and type changes across families (string to integer, `decimal`, dates) are reported, not checked.
 - Statements in one closure that touch the same column are reported, not checked: Laravel runs column changes before indexes and foreign keys, so a check could read a definition that will no longer exist.
 - The SQL mode is estimated from the migration connection's configuration, not read from the deployment session. See [DC100](docs/rules/DC100.md).
 

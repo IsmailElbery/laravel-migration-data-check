@@ -5,6 +5,11 @@ namespace IsmailElbery\MigrationDataCheck\Dialect\Postgres;
 use Illuminate\Database\Connection;
 use IsmailElbery\MigrationDataCheck\Data\ColumnMetadata;
 use IsmailElbery\MigrationDataCheck\Data\TableMetadata;
+use IsmailElbery\MigrationDataCheck\Drift\ColumnSchema;
+use IsmailElbery\MigrationDataCheck\Drift\ForeignKeySchema;
+use IsmailElbery\MigrationDataCheck\Drift\IndexSchema;
+use IsmailElbery\MigrationDataCheck\Drift\Schema;
+use IsmailElbery\MigrationDataCheck\Drift\TableSchema;
 use IsmailElbery\MigrationDataCheck\Inspection\MetadataReader;
 
 /**
@@ -178,5 +183,100 @@ final class PostgresMetadataReader implements MetadataReader
     private function exists(string $table): bool
     {
         return $this->db->selectOne('SELECT '.self::RELATION.' IS NOT NULL AS present', [$table])->present;
+    }
+
+    /** pg_constraint action codes. */
+    private const ACTIONS = ['a' => 'no action', 'r' => 'restrict', 'c' => 'cascade', 'n' => 'set null', 'd' => 'set default'];
+
+    /**
+     * The first schema of the search_path (current_schema()): where the
+     * migrations create their tables. Partitions are left out; their parent
+     * is compared.
+     */
+    public function schema(): Schema
+    {
+        $tables = "SELECT c.oid FROM pg_class c
+                   WHERE c.relnamespace = current_schema()::regnamespace AND c.relkind IN ('r', 'p') AND NOT c.relispartition";
+
+        $columns = $indexes = $fks = [];
+
+        // The default expression is only tested (presence, sequence), never selected.
+        // A sequence default is auto-increment, not a default, as on MySQL.
+        foreach ($this->db->select(
+            "SELECT c.relname AS t, a.attname AS name, format_type(a.atttypid, a.atttypmod) AS type,
+                    NOT a.attnotnull AS nullable,
+                    d.adbin IS NOT NULL AND a.attgenerated = '' AND pg_get_expr(d.adbin, d.adrelid) NOT LIKE 'nextval(%' AS has_default,
+                    a.attidentity <> '' OR COALESCE(pg_get_expr(d.adbin, d.adrelid), '') LIKE 'nextval(%' AS auto_increment,
+                    a.attgenerated <> '' AS generated,
+                    CASE WHEN a.attcollation <> 0 AND a.attcollation <> t.typcollation THEN co.collname END AS collation
+             FROM pg_attribute a
+             JOIN pg_class c ON c.oid = a.attrelid
+             JOIN pg_type t ON t.oid = a.atttypid
+             LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+             LEFT JOIN pg_collation co ON co.oid = a.attcollation
+             WHERE a.attrelid IN ({$tables}) AND a.attnum > 0 AND NOT a.attisdropped
+             ORDER BY c.relname, a.attnum"
+        ) as $row) {
+            $columns[$row->t][] = new ColumnSchema(
+                (string) $row->name, (string) $row->type, (bool) $row->nullable, (bool) $row->has_default,
+                (bool) $row->auto_increment, (bool) $row->generated, false, null, $row->collation,
+            );
+        }
+
+        foreach ($this->db->select(
+            "SELECT c.relname AS t, ic.relname AS name, i.indisprimary AS is_primary, i.indisunique AS is_unique, a.attname AS col
+             FROM pg_index i
+             JOIN pg_class c ON c.oid = i.indrelid
+             JOIN pg_class ic ON ic.oid = i.indexrelid
+             CROSS JOIN LATERAL unnest(i.indkey::int2[]) WITH ORDINALITY AS k(attnum, ord)
+             LEFT JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum AND k.attnum > 0
+             WHERE i.indrelid IN ({$tables}) AND k.ord <= i.indnkeyatts
+             ORDER BY c.relname, ic.relname, k.ord"
+        ) as $row) {
+            $indexes[$row->t][$row->name]['primary'] = (bool) $row->is_primary;
+            $indexes[$row->t][$row->name]['unique'] = (bool) $row->is_unique;
+            $indexes[$row->t][$row->name]['columns'][] = (string) ($row->col ?? '');
+        }
+
+        foreach ($this->db->select(
+            "SELECT c.relname AS t, con.conname AS name, p.relname AS parent,
+                    con.confdeltype AS on_delete, con.confupdtype AS on_update,
+                    ca.attname AS col, pa.attname AS parent_col
+             FROM pg_constraint con
+             JOIN pg_class c ON c.oid = con.conrelid
+             JOIN pg_class p ON p.oid = con.confrelid
+             CROSS JOIN LATERAL unnest(con.conkey, con.confkey) WITH ORDINALITY AS k(attnum, parent_attnum, ord)
+             JOIN pg_attribute ca ON ca.attrelid = con.conrelid AND ca.attnum = k.attnum
+             JOIN pg_attribute pa ON pa.attrelid = con.confrelid AND pa.attnum = k.parent_attnum
+             WHERE con.contype = 'f' AND con.conrelid IN ({$tables})
+             ORDER BY c.relname, con.conname, k.ord"
+        ) as $row) {
+            $fk = &$fks[$row->t][$row->name];
+            $fk['parent'] = (string) $row->parent;
+            $fk['on_delete'] = self::ACTIONS[$row->on_delete] ?? 'no action';
+            $fk['on_update'] = self::ACTIONS[$row->on_update] ?? 'no action';
+            $fk['columns'][] = (string) $row->col;
+            $fk['parent_columns'][] = (string) $row->parent_col;
+            unset($fk);
+        }
+
+        $result = [];
+        foreach ($this->db->select("SELECT c.relname AS t FROM pg_class c WHERE c.oid IN ({$tables})") as $row) {
+            $t = $row->t;
+            $result[] = new TableSchema(
+                (string) $t,
+                $columns[$t] ?? [],
+                array_map(
+                    fn (string $name, array $i) => new IndexSchema($name, $i['columns'], $i['unique'], $i['primary']),
+                    array_keys($indexes[$t] ?? []), $indexes[$t] ?? [],
+                ),
+                array_map(
+                    fn (string $name, array $f) => new ForeignKeySchema($name, $f['columns'], $f['parent'], $f['parent_columns'], $f['on_delete'], $f['on_update']),
+                    array_keys($fks[$t] ?? []), $fks[$t] ?? [],
+                ),
+            );
+        }
+
+        return Schema::of($result);
     }
 }
