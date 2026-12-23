@@ -55,6 +55,8 @@ final class PostgresMetadataReader implements MetadataReader
             "SELECT t.typname AS type,
                     format_type(a.atttypid, a.atttypmod) AS column_type,
                     CASE WHEN t.typname IN ('varchar', 'bpchar') AND a.atttypmod > 4 THEN a.atttypmod - 4 END AS length,
+                    CASE WHEN t.typname = 'numeric' AND a.atttypmod > 4 THEN ((a.atttypmod - 4) >> 16) & 65535 END AS numeric_precision,
+                    CASE WHEN t.typname = 'numeric' AND a.atttypmod > 4 THEN (a.atttypmod - 4) & 65535 END AS numeric_scale,
                     NOT a.attnotnull AS nullable,
                     d.adbin IS NOT NULL AS has_default,
                     COALESCE(col_description(a.attrelid, a.attnum), '') <> '' AS has_comment,
@@ -87,6 +89,9 @@ final class PostgresMetadataReader implements MetadataReader
             (string) $row->column_type,
             false,
             (bool) $row->auto_increment,
+            // numeric without (p, s) is unbounded: both stay null.
+            $row->numeric_precision === null ? null : (int) $row->numeric_precision,
+            $row->numeric_scale === null ? null : (int) $row->numeric_scale,
         );
     }
 

@@ -289,6 +289,55 @@ final class PendingTest extends TestCase
         self::assertSame(['table_exists'], array_column($json['findings'], 'reason'));
     }
 
+    public function test_later_migrations_use_the_new_name_of_a_renamed_column(): void
+    {
+        $this->createUsersFixture();
+        $this->migration('2026_01_01_000001_rename.php', $this->table('users', "\$table->renameColumn('email', 'contact_email');"));
+        $this->migration('2026_01_01_000002_unique.php', $this->table('users', "\$table->unique('contact_email');"));
+        $this->migration('2026_01_01_000003_old_name.php', $this->table('users', "\$table->unique('email');"));
+
+        $r = $this->pending();
+
+        self::assertSame([
+            '2026_01_01_000002_unique.php: DC001 CONFLICT',
+            '2026_01_01_000003_old_name.php: DC011 REVIEW missing_column',
+        ], self::findings($r['json']), 'the duplicates are read from the email column; the old name is gone');
+        self::assertSame(['PASS', 'CONFLICT', 'REVIEW'], array_column($r['json']['files'], 'status'));
+        self::assertSame(1062, $this->migrate(), 'the batch really fails on the unique index');
+    }
+
+    public function test_a_renamed_column_that_was_changed_earlier_is_not_checked_again(): void
+    {
+        $this->createUsersFixture();
+        $this->migration('2026_01_01_000001_widen.php', $this->table('users', "\$table->string('nickname', 150)->nullable()->change();"));
+        $this->migration('2026_01_01_000002_rename.php', $this->table('users', "\$table->renameColumn('nickname', 'nick');"));
+        $this->migration('2026_01_01_000003_unique.php', $this->table('users', "\$table->unique('nick');"));
+
+        $r = $this->pending();
+
+        self::assertSame(['2026_01_01_000003_unique.php: DC010 REVIEW changed_by_earlier_migration'], self::findings($r['json']));
+    }
+
+    public function test_rename_in_single_file_mode(): void
+    {
+        $this->createUsersFixture();
+        $this->migration('2026_01_01_000001_rename.php', $this->table('users', "\$table->renameColumn('nickname', 'nick');"));
+        $this->migration('2026_01_01_000002_clash.php', $this->table('users', "\$table->renameColumn('nickname', 'phone');"));
+
+        $check = function (string $file): array {
+            $output = new CapturedOutput;
+            $exit = Artisan::call('migration:data-check', ['--file' => $file, '--connection' => 'preflight', '--format' => 'json'], $output);
+
+            return [$exit, json_decode($output->stdout(), true, flags: JSON_THROW_ON_ERROR)];
+        };
+
+        [$exit, $json] = $check('2026_01_01_000001_rename.php');
+        self::assertSame([0, 'PASS', 'complete', []], [$exit, $json['status'], $json['coverage'], $json['findings']]);
+
+        [$exit, $json] = $check('2026_01_01_000002_clash.php');
+        self::assertSame(['DC011 REVIEW column_exists'], array_map(fn ($f) => $f['code'].' '.$f['status'].' '.$f['reason'], $json['findings']));
+    }
+
     public function test_file_and_pending_together_are_invalid(): void
     {
         $output = new CapturedOutput;

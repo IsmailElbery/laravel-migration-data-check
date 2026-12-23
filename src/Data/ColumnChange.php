@@ -13,6 +13,8 @@ final readonly class ColumnChange extends Operation
      * @param  bool  $unsigned  integer types: unsigned after the change
      * @param  bool  $autoIncrement  integer types: AUTO_INCREMENT after the change
      * @param  list<string>  $allowed  enum: the allowed values, from the migration code
+     * @param  int|null  $precision  decimal: total digits after the change
+     * @param  int|null  $scale  decimal: digits after the decimal point after the change
      */
     public function __construct(
         string $table,
@@ -26,6 +28,8 @@ final readonly class ColumnChange extends Operation
         public bool $unsigned = false,
         public bool $autoIncrement = false,
         public array $allowed = [],
+        public ?int $precision = null,
+        public ?int $scale = null,
     ) {
         parent::__construct($table, $column, $file, $line);
     }

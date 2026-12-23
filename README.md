@@ -146,6 +146,7 @@ The report goes to stdout. With `json` and `github`, a one-line summary and any 
 
 - A table created by an earlier pending migration (`Schema::create('literal', ...)`) is empty when the later files run. A foreign key to it on a table with rows is a CONFLICT, because every non-NULL value is an orphan.
 - A column changed by an earlier pending migration is not checked again: the check would read a definition that will no longer exist. It is reported as [DC010](docs/rules/DC010.md) `changed_by_earlier_migration`.
+- A column renamed by an earlier pending migration (`renameColumn('a', 'b')`) is checked under its new name, against the data in `a`. The old name is gone: a later statement on `a` is [DC011](docs/rules/DC011.md) `missing_column`.
 - A file whose statements are not analyzed (for example a `DB::table()->update()` backfill) may change the data. A CONFLICT in a later file becomes a REVIEW with reason `earlier_unanalyzed_migration`: it is true of the current data, but the backfill may fix it.
 
 The run's status is the worst file status. Each file has its own status, coverage and findings in the report, and an error is attributed to the file whose check was running. A project with a schema dump and an empty migrations table is refused with `SCHEMA_DUMP_NOT_SUPPORTED`: `migrate` would load the dump first.
@@ -189,6 +190,7 @@ PASS means the implemented checks found no conflicts in the inspected data at th
 | [DC006](docs/rules/DC006.md) | INTEGER_OUT_OF_RANGE | CONFLICT |
 | [DC007](docs/rules/DC007.md) | ENUM_VALUE_NOT_ALLOWED | CONFLICT, or REVIEW when values would be rewritten |
 | [DC008](docs/rules/DC008.md) | NEW_COLUMN_ON_EXISTING_ROWS | CONFLICT or REVIEW |
+| [DC009](docs/rules/DC009.md) | DECIMAL_OUT_OF_RANGE | CONFLICT or REVIEW |
 | [DC010](docs/rules/DC010.md) | UNSUPPORTED_SYNTAX | REVIEW |
 | [DC011](docs/rules/DC011.md) | UNSUPPORTED_SCHEMA | REVIEW |
 | [DC012](docs/rules/DC012.md) | CONNECTION_OVERRIDE | REVIEW |
@@ -201,14 +203,16 @@ PASS means the implemented checks found no conflicts in the inspected data at th
 
 | Statement | Rules |
 |---|---|
-| `unique('a')`, `unique(['a', 'b'])` | DC001 |
-| `primary('a')`, `primary(['a', 'b'])` | DC001, DC002 |
+| `unique('a')`, `unique(['a', 'b'])`, with or without a literal index name | DC001 |
+| `primary('a')`, `primary(['a', 'b'])`, with or without a literal name | DC001, DC002 |
 | `string('a', <int>)->change()` with `nullable()`, `default()`, `comment()`, `charset()`, `collation()` | DC002, DC003, DC004 |
 | `tinyInteger` ... `bigInteger`, `unsigned*`, with `->unsigned()`, `->autoIncrement()`, then `->change()` | DC002, DC006, DC004 |
 | `enum('a', [...])->change()` | DC002, DC007, DC004 |
+| `decimal('a', <int>, <int>)->change()` with `nullable()`, `default()`, `comment()` | DC002, DC009, DC004 |
 | `foreign('a')->references('id')->on('parents')`, composite, with actions such as `cascadeOnDelete()` | DC005 |
 | a new column: `string('a')`, `date('a')`, `foreignId('a')->constrained()`, with `nullable()`, `default()`, `unique()`, `useCurrent()`... | DC008, DC005 |
 | `timestamps()`, `softDeletes()`, `rememberToken()` | nullable: always safe |
+| `renameColumn('a', 'b')` | `a` must exist and `b` must be free (DC011); the data does not change |
 
 Everything else is reported as [DC010](docs/rules/DC010.md) with a reason. Statements that may change the data the checks read, such as `DB::statement()`, an `if`, or an unknown macro, stop **all** checks for the file: a check after them would describe data that will have changed.
 
@@ -318,7 +322,7 @@ With `--format=github`, findings appear as annotations on the migration's lines.
 
 ## Limitations
 
-- MySQL 8 with InnoDB, and PostgreSQL 14+. On PostgreSQL, schema-qualified table names (`Schema::table('billing.invoices', ...)`) are not analyzed, and `string()->change()` is checked only on `varchar` columns, not `text`.
+- MySQL 8 with InnoDB, and PostgreSQL 14+. On PostgreSQL, schema-qualified table names (`Schema::table('billing.invoices', ...)`) are not analyzed.
 - With `--pending`, the effect of an earlier pending migration is predicted only for `Schema::create()` and for columns it changes; anything else it does is assumed not to change the data, and a later CONFLICT becomes a REVIEW. See [Checking all pending migrations](#checking-all-pending-migrations).
 - Only the operations listed under [What is analyzed](#what-is-analyzed). Plain indexes, named unique indexes, `foreignIdFor()`, computed defaults and type changes across families (string to integer, `decimal`, dates) are reported, not checked.
 - Statements in one closure that touch the same column are reported, not checked: Laravel runs column changes before indexes and foreign keys, so a check could read a definition that will no longer exist.

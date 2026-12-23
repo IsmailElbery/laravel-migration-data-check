@@ -34,6 +34,9 @@ final class PostgresPredictionTest extends PostgresTestCase
         // DC003 / DC002 / DC004: string changes
         yield 'shorter varchar with long values' => [[$items, "INSERT INTO items (id, email) VALUES (1, 'abcdefghij')"], 'items', "\$table->string('email', 5)->nullable()->change();", ['DC003 CONFLICT'], '22001'];
         yield 'shorter varchar where only trailing spaces exceed' => [[$items, "INSERT INTO items (id, email) VALUES (1, 'abc       ')"], 'items', "\$table->string('email', 5)->nullable()->change();", ['DC003 REVIEW trailing_spaces'], null];
+        yield 'text to a short string with long values' => [['CREATE TABLE notes (id int PRIMARY KEY, body text NULL)', "INSERT INTO notes VALUES (1, 'abcdefghij'), (2, NULL)"], 'notes', "\$table->string('body', 5)->nullable()->change();", ['DC003 CONFLICT'], '22001'];
+        yield 'text to a string where only trailing spaces exceed' => [['CREATE TABLE notes (id int PRIMARY KEY, body text NULL)', "INSERT INTO notes VALUES (1, 'abc       ')"], 'notes', "\$table->string('body', 5)->nullable()->change();", ['DC003 REVIEW trailing_spaces'], null];
+        yield 'text to a string whose values fit' => [['CREATE TABLE notes (id int PRIMARY KEY, body text NULL)', "INSERT INTO notes VALUES (1, 'abc')"], 'notes', "\$table->string('body', 5)->nullable()->change();", [], null];
         yield 'NOT NULL string over NULLs' => [[$items, 'INSERT INTO items (id) VALUES (1)'], 'items', "\$table->string('email', 100)->change();", ['DC002 CONFLICT'], '23502'];
         yield 'change drops default, comment and collation' => [["CREATE TABLE items (id int PRIMARY KEY, email varchar(100) COLLATE \"C\" NULL DEFAULT 'x')", "COMMENT ON COLUMN items.email IS 'kept?'", 'INSERT INTO items (id) VALUES (1)'], 'items', "\$table->string('email', 150)->nullable()->change();", ['DC004 REVIEW'], null];
         yield 'change drops a serial sequence' => [['CREATE TABLE codes (id bigserial PRIMARY KEY)', 'INSERT INTO codes DEFAULT VALUES'], 'codes', "\$table->bigInteger('id')->change();", ['DC004 REVIEW'], null];
@@ -42,6 +45,15 @@ final class PostgresPredictionTest extends PostgresTestCase
         yield 'smaller integer below its values' => [[$items, 'INSERT INTO items (id, n) VALUES (1, 40000)'], 'items', "\$table->smallInteger('n')->nullable()->change();", ['DC006 CONFLICT'], '22003'];
         yield 'tinyInteger is smallint on PostgreSQL' => [[$items, 'INSERT INTO items (id, n) VALUES (1, 300)'], 'items', "\$table->tinyInteger('n')->nullable()->change();", [], null];
         yield 'unsigned is ignored on PostgreSQL' => [[$items, 'INSERT INTO items (id, n) VALUES (1, -1)'], 'items', "\$table->unsignedInteger('n')->nullable()->change();", [], null];
+
+        // DC009: decimal changes
+        $prices = fn (string $type, string $values) => ['CREATE TABLE prices (id serial PRIMARY KEY, amount '.$type.' NULL)', "INSERT INTO prices (amount) VALUES {$values}"];
+        yield 'fewer integer digits than the values need' => [$prices('numeric(10,2)', '(1234567.89), (1.5)'), 'prices', "\$table->decimal('amount', 8, 2)->nullable()->change();", ['DC009 CONFLICT'], '22003'];
+        yield 'rounding that crosses the decimal limit' => [$prices('numeric(10,3)', '(999999.995)'), 'prices', "\$table->decimal('amount', 8, 2)->nullable()->change();", ['DC009 CONFLICT'], '22003'];
+        yield 'fewer decimal places' => [$prices('numeric(10,3)', '(1.255), (-1.255), (NULL)'), 'prices', "\$table->decimal('amount', 10, 2)->nullable()->change();", ['DC009 REVIEW rounded'], null];
+        yield 'smaller decimal whose values fit' => [$prices('numeric(10,2)', '(123456.78), (-123456.78)'), 'prices', "\$table->decimal('amount', 8, 2)->nullable()->change();", [], null];
+        yield 'unbounded numeric to a decimal' => [$prices('numeric', '(12.3456)'), 'prices', "\$table->decimal('amount', 8, 2)->nullable()->change();", ['DC009 REVIEW rounded'], null];
+        yield 'unbounded numeric with a value too large' => [$prices('numeric', '(123456789)'), 'prices', "\$table->decimal('amount', 8, 2)->nullable()->change();", ['DC009 CONFLICT'], '22003'];
 
         // DC007: enum changes do not compile on PostgreSQL
         yield 'enum change' => [[$items, "INSERT INTO items (id, status) VALUES (1, 'active')"], 'items', "\$table->enum('status', ['active', 'inactive'])->nullable()->change();", ['DC011 REVIEW enum_not_supported'], '42601'];

@@ -22,5 +22,7 @@ final readonly class ColumnMetadata
         public string $columnType = '',
         public bool $unsigned = false,
         public bool $autoIncrement = false,
+        public ?int $precision = null,
+        public ?int $scale = null,
     ) {}
 }

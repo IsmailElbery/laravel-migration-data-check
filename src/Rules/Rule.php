@@ -15,6 +15,7 @@ enum Rule: string
     case IntegerOutOfRange = 'DC006';
     case EnumValueNotAllowed = 'DC007';
     case NewColumnOnExistingRows = 'DC008';
+    case DecimalOutOfRange = 'DC009';
     case UnsupportedSyntax = 'DC010';
     case UnsupportedSchema = 'DC011';
     case ConnectionOverride = 'DC012';
@@ -32,6 +33,7 @@ enum Rule: string
             self::IntegerOutOfRange => 'INTEGER_OUT_OF_RANGE',
             self::EnumValueNotAllowed => 'ENUM_VALUE_NOT_ALLOWED',
             self::NewColumnOnExistingRows => 'NEW_COLUMN_ON_EXISTING_ROWS',
+            self::DecimalOutOfRange => 'DECIMAL_OUT_OF_RANGE',
             self::UnsupportedSyntax => 'UNSUPPORTED_SYNTAX',
             self::UnsupportedSchema => 'UNSUPPORTED_SCHEMA',
             self::ConnectionOverride => 'CONNECTION_OVERRIDE',
@@ -51,6 +53,7 @@ enum Rule: string
             self::IntegerOutOfRange => 'Keep a type wide enough for the existing values, or fix the out-of-range rows in a separate deployment first.',
             self::EnumValueNotAllowed => 'Add the missing values to the enum list, or migrate the rows to allowed values in a separate deployment first.',
             self::NewColumnOnExistingRows => 'Make the column nullable, give it a valid default, or add it nullable, backfill, then make it NOT NULL in a later migration.',
+            self::DecimalOutOfRange => 'Keep enough digits for the existing values, or fix the rows in a separate deployment first; round explicitly if fewer decimal places are intended.',
             self::UnsupportedSyntax => 'Review this statement manually: it was not analyzed.',
             self::UnsupportedSchema => 'Review this operation manually: the existing schema is outside what the checks support.',
             self::ConnectionOverride => 'Make the migration run on the connection passed as --migration-connection, or review it manually.',

@@ -208,6 +208,30 @@ final class PostgresInspectorTest extends PostgresTestCase
         self::assertSame([], $this->fixture()->getSchemaBuilder()->getForeignKeys('posts'));
     }
 
+    public function test_pending_follows_a_renamed_column(): void
+    {
+        $this->fixture()->unprepared('CREATE TABLE teams (id bigint PRIMARY KEY)');
+        $this->fixture()->unprepared('CREATE TABLE posts (id int PRIMARY KEY, team bigint NULL)');
+        $this->fixture()->unprepared('INSERT INTO teams VALUES (1)');
+        $this->fixture()->unprepared('INSERT INTO posts VALUES (1, 1), (2, 99)');
+        $this->tableMigration('2026_01_01_000001_rename.php', 'posts', "\$table->renameColumn('team', 'team_id');");
+        $this->tableMigration('2026_01_01_000002_fk.php', 'posts', "\$table->foreign('team_id')->references('id')->on('teams');");
+
+        $report = $this->report(['--pending' => true]);
+
+        self::assertSame(['PASS', 'CONFLICT'], array_column($report['files'], 'status'));
+        self::assertSame(['DC005 CONFLICT orphans'], self::findingCodes($report['files'][1]['findings']));
+
+        try {
+            Artisan::call('migrate', ['--force' => true]);
+            $state = null;
+        } catch (QueryException $e) {
+            $state = $e->errorInfo[0];
+        }
+
+        self::assertSame('23503', $state);
+    }
+
     public function test_drivers_must_match(): void
     {
         $this->app['config']->set('database.connections.other', ['driver' => 'mysql', 'host' => 'unused', 'database' => 'unused']);

@@ -11,6 +11,7 @@ use IsmailElbery\MigrationDataCheck\Data\ForeignKey;
 use IsmailElbery\MigrationDataCheck\Data\InspectionError;
 use IsmailElbery\MigrationDataCheck\Data\InspectionResult;
 use IsmailElbery\MigrationDataCheck\Data\Operation;
+use IsmailElbery\MigrationDataCheck\Data\RenameColumn;
 use IsmailElbery\MigrationDataCheck\Data\PendingResult;
 use IsmailElbery\MigrationDataCheck\Data\Severity;
 use IsmailElbery\MigrationDataCheck\Data\Status;
@@ -110,6 +111,7 @@ final class PendingAnalyzer
     {
         $checks = $tables = [];
         $touched = $created = [];
+        $renames = []; // table => lowercase name in the migrations => name in the database, or null when gone
         $unanalyzed = null; // the first earlier file whose statements were not all analyzed
 
         foreach ($pending as [$path, $display]) {
@@ -155,7 +157,7 @@ final class PendingAnalyzer
                 $file['skipped'] += $parsed->blocksProbes ? count($operations) : 0;
             } else {
                 // Tables created earlier, or earlier in this file, are empty.
-                $plan = $this->planner->plan($operations, $reader, $dialect, $context->mode, array_merge($created, $parsed->createdTables));
+                $plan = $this->planner->plan($operations, $reader, $dialect, $context->mode, array_merge($created, $parsed->createdTables), $renames);
                 array_push($findings, ...$plan->findings);
                 array_push($tables, ...$plan->tables);
                 $file['planned'] = count($plan->checks);
@@ -171,6 +173,24 @@ final class PendingAnalyzer
 
             array_push($touched, ...$parsed->touched);
             array_push($created, ...$parsed->createdTables);
+
+            // Later files use the new names. A rename runs whether or not the
+            // file was analyzed; one deferred by the parser is not in operations,
+            // and its column is in touched, so later checks on it are skipped.
+            foreach ($parsed->operations as $op) {
+                if ($op instanceof RenameColumn) {
+                    $from = $op->table.'.'.strtolower($op->column);
+                    $map = $renames[$op->table] ?? [];
+                    $physical = array_key_exists(strtolower($op->column), $map) ? $map[strtolower($op->column)] : $op->column;
+                    $map[strtolower($op->to)] = $physical;
+                    $map[strtolower($op->column)] = null;
+                    $renames[$op->table] = $map;
+
+                    if (in_array($from, $touched, true)) {
+                        $touched[] = $op->table.'.'.strtolower($op->to);
+                    }
+                }
+            }
 
             if ($parsed->blocksProbes) {
                 $unanalyzed ??= $display;
@@ -199,7 +219,8 @@ final class PendingAnalyzer
     /** @return list<string> "table.column" keys an operation reads */
     private function keys(Operation $op): array
     {
-        if ($op instanceof CreateTable) {
+        // A rename depends on no column definition; a create on no existing column.
+        if ($op instanceof CreateTable || $op instanceof RenameColumn) {
             return [];
         }
 

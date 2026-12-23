@@ -130,7 +130,7 @@ final class MySqlDialect implements Dialect
             $dropped[] = 'auto_increment';
         }
 
-        if ($change->isInteger() && $column->unsigned && ! $change->unsigned) {
+        if (($change->isInteger() || $change->type === 'decimal') && $column->unsigned && ! $change->unsigned) {
             $dropped[] = 'unsigned';
         }
 
@@ -149,6 +149,12 @@ final class MySqlDialect implements Dialect
         }
 
         return $dropped;
+    }
+
+    /** TEXT to VARCHAR is a type conversion with its own row-size rules: not analyzed. */
+    public function resizableString(ColumnMetadata $column): bool
+    {
+        return $column->type === 'varchar';
     }
 
     public function indexable(ColumnMetadata $column): bool

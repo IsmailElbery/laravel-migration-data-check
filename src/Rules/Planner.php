@@ -10,6 +10,7 @@ use IsmailElbery\MigrationDataCheck\Data\CreateTable;
 use IsmailElbery\MigrationDataCheck\Data\ForeignKey;
 use IsmailElbery\MigrationDataCheck\Data\IntegerType;
 use IsmailElbery\MigrationDataCheck\Data\Operation;
+use IsmailElbery\MigrationDataCheck\Data\RenameColumn;
 use IsmailElbery\MigrationDataCheck\Data\StrictMode;
 use IsmailElbery\MigrationDataCheck\Data\TableMetadata;
 use IsmailElbery\MigrationDataCheck\Data\UniqueIndex;
@@ -28,6 +29,7 @@ use IsmailElbery\MigrationDataCheck\Inspection\Plan;
  *   string(...)->change()       DC002, DC003, DC004
  *   <integer>(...)->change()    DC002, DC006, DC004
  *   enum(...)->change()         DC002, DC007, DC004
+ *   decimal(...)->change()      DC002, DC009, DC004
  *   foreign(...)->on(...)       DC005
  *   new column                  DC008, DC005 (constrained)
  */
@@ -45,14 +47,25 @@ final class Planner
     /** @var array<string, true> tables an earlier pending migration creates: empty at deploy time */
     private array $newTables = [];
 
+    /**
+     * Columns renamed by earlier pending migrations: table => lowercase name
+     * in the migration => the column's name in the database, or null when the
+     * name no longer exists. Checks capture the database names when planned.
+     *
+     * @var array<string, array<string, string|null>>
+     */
+    private array $renames = [];
+
     public function __construct(private readonly Probes $probes = new Probes) {}
 
     /**
      * @param  list<Operation>  $operations
      * @param  list<string>  $newTables  tables created by earlier pending migrations
+     * @param  array<string, array<string, string|null>>  $renames  columns renamed by earlier pending migrations
      */
-    public function plan(array $operations, MetadataReader $reader, Dialect $dialect, StrictMode $mode, array $newTables = []): Plan
+    public function plan(array $operations, MetadataReader $reader, Dialect $dialect, StrictMode $mode, array $newTables = [], array $renames = []): Plan
     {
+        $this->renames = $renames;
         $this->reader = $reader;
         $this->dialect = $dialect;
         $this->mode = $mode;
@@ -79,6 +92,7 @@ final class Planner
                     $op instanceof ForeignKey => $this->foreignKey($op),
                     $op instanceof AddColumn => $this->addColumn($op),
                     $op instanceof CreateTable => $this->createTable($op),
+                    $op instanceof RenameColumn => $this->renameColumn($op),
                 };
             } catch (Skip $skip) {
                 $this->tables = $tables;
@@ -115,11 +129,12 @@ final class Planner
         }
 
         $collation = count($columns) === 1 ? reset($columns)->collation : null;
-        $checks = [new Check(Rule::UniqueDuplicate->value, $op->line, fn (Connection $db) => $this->probes->hasDuplicates($db, $op->table, $op->columns)
+        $physical = $this->physicalAll($op->table, $op->columns);
+        $checks = [new Check(Rule::UniqueDuplicate->value, $op->line, fn (Connection $db) => $this->probes->hasDuplicates($db, $op->table, $physical)
             ? [Findings::duplicate($op, $collation)]
             : [])];
 
-        $nullable = array_keys(array_filter($columns, fn (ColumnMetadata $c) => $c->nullable));
+        $nullable = $this->physicalAll($op->table, array_keys(array_filter($columns, fn (ColumnMetadata $c) => $c->nullable)));
 
         if ($op->primary && $nullable !== []) {
             $checks[] = new Check(Rule::NotNullViolation->value, $op->line, fn (Connection $db) => $this->probes->hasNulls($db, $op->table, $nullable)
@@ -139,15 +154,17 @@ final class Planner
         $typeChecks = match (true) {
             $op->type === 'string' => $this->stringChecks($op, $column),
             $op->type === 'enum' => $this->enumChecks($op, $column),
+            $op->type === 'decimal' => $this->decimalChecks($op, $column),
             $op->isInteger() => $this->integerChecks($op, $column),
         };
 
         $checks = [];
+        $physical = $this->physicalName($op->table, $op->column);
 
         if (! $op->nullable) {
             $checks[] = new Check(Rule::NotNullViolation->value, $op->line, fn (Connection $db) =>
                 // A column that is already NOT NULL cannot hold NULL rows: no query needed.
-                $column->nullable && $this->probes->hasNulls($db, $op->table, $op->column)
+                $column->nullable && $this->probes->hasNulls($db, $op->table, $physical)
                     ? [Findings::nulls($op, $this->mode)]
                     : []);
         }
@@ -165,22 +182,25 @@ final class Planner
     /** @return list<Check> */
     private function stringChecks(ColumnChange $op, ColumnMetadata $column): array
     {
-        if ($column->type !== 'varchar') {
+        if (! $this->dialect->resizableString($column)) {
             throw Skip::schema('unsupported_type', $op);
         }
 
         $this->rejectConversion($op, $column);
 
-        if ($column->length === null || $op->length >= $column->length) {
+        // No length (text, or varchar without a limit on PostgreSQL): any value may be too long.
+        if ($column->length !== null && $op->length >= $column->length) {
             return [];
         }
 
-        return [new Check(Rule::VarcharTruncation->value, $op->line, function (Connection $db) use ($op) {
-            if ($this->probes->exceedsLength($db, $op->table, $op->column, $op->length)) {
+        $physical = $this->physicalName($op->table, $op->column);
+
+        return [new Check(Rule::VarcharTruncation->value, $op->line, function (Connection $db) use ($op, $physical) {
+            if ($this->probes->exceedsLength($db, $op->table, $physical, $op->length)) {
                 return [Findings::truncation($op, $op->length, $this->mode)];
             }
 
-            return $this->probes->exceedsLengthWithSpaces($db, $op->table, $op->column, $op->length)
+            return $this->probes->exceedsLengthWithSpaces($db, $op->table, $physical, $op->length)
                 ? [Findings::trailingSpaces($op, $op->length, $this->dialect->label())]
                 : [];
         })];
@@ -202,10 +222,42 @@ final class Planner
 
         [$min, $max] = $to->range($unsigned);
         $type = $to->value.($unsigned ? ' unsigned' : '');
+        $physical = $this->physicalName($op->table, $op->column);
 
-        return [new Check(Rule::IntegerOutOfRange->value, $op->line, fn (Connection $db) => $this->probes->outOfRange($db, $op->table, $op->column, $min, $max)
+        return [new Check(Rule::IntegerOutOfRange->value, $op->line, fn (Connection $db) => $this->probes->outOfRange($db, $op->table, $physical, $min, $max)
             ? [Findings::outOfRange($op, $type, $this->mode)]
             : [])];
+    }
+
+    /** @return list<Check> */
+    private function decimalChecks(ColumnChange $op, ColumnMetadata $column): array
+    {
+        if ($column->type !== 'decimal') {
+            throw Skip::schema('unsupported_type', $op);
+        }
+
+        // Unknown precision or scale (numeric without limits on PostgreSQL): assume nothing fits.
+        $integerDigitsFit = $column->precision !== null && $column->scale !== null
+            && $op->precision - $op->scale >= $column->precision - $column->scale;
+        $scaleFits = $column->scale !== null && $op->scale >= $column->scale;
+
+        if ($integerDigitsFit && $scaleFits) {
+            return [];
+        }
+
+        $physical = $this->physicalName($op->table, $op->column);
+
+        return [new Check(Rule::DecimalOutOfRange->value, $op->line, function (Connection $db) use ($op, $scaleFits, $physical) {
+            // Rounding up can add a digit (999999.995 to 1000000.00), so the
+            // overflow check rounds first, as the server does.
+            if ($this->probes->decimalOverflows($db, $op->table, $physical, $op->precision, $op->scale)) {
+                return [Findings::decimalOutOfRange($op, $this->mode)];
+            }
+
+            return ! $scaleFits && $this->probes->decimalRounds($db, $op->table, $physical, $op->scale)
+                ? [Findings::decimalRounded($op)]
+                : [];
+        })];
     }
 
     /** @return list<Check> */
@@ -227,12 +279,14 @@ final class Planner
             throw Skip::schema('charset_conversion', $op);
         }
 
-        return [new Check(Rule::EnumValueNotAllowed->value, $op->line, function (Connection $db) use ($op) {
-            if ($this->probes->notInEnum($db, $op->table, $op->column, $op->allowed)) {
+        $physical = $this->physicalName($op->table, $op->column);
+
+        return [new Check(Rule::EnumValueNotAllowed->value, $op->line, function (Connection $db) use ($op, $physical) {
+            if ($this->probes->notInEnum($db, $op->table, $physical, $op->allowed)) {
                 return [Findings::enumNotAllowed($op, $this->mode)];
             }
 
-            return $this->probes->notExactlyInEnum($db, $op->table, $op->column, $op->allowed)
+            return $this->probes->notExactlyInEnum($db, $op->table, $physical, $op->allowed)
                 ? [Findings::enumNormalized($op)]
                 : [];
         })];
@@ -243,15 +297,17 @@ final class Planner
     {
         $table = $this->table($op, $op->table);
         $children = array_map(fn (string $c) => $this->column($op, $table, $op->table, $c), $op->columns);
+        $childNames = $this->physicalAll($op->table, $op->columns);
 
         if (isset($this->newTables[$op->parentTable])) {
             // The parent will be empty: every complete key is an orphan.
-            return [new Check(Rule::ForeignKeyOrphans->value, $op->line, fn (Connection $db) => $this->probes->hasNonNull($db, $op->table, $op->columns)
+            return [new Check(Rule::ForeignKeyOrphans->value, $op->line, fn (Connection $db) => $this->probes->hasNonNull($db, $op->table, $childNames)
                 ? [Findings::foreignKey($op, $op->parentTable, 'orphans')]
                 : [])];
         }
 
         $parents = $this->parentColumns($op, $op->parentTable, $op->parentColumns);
+        $parentNames = $this->physicalAll($op->parentTable, $op->parentColumns);
         $structural = $this->structuralCheck($op, $children, $parents, $op->parentTable, $op->parentColumns);
 
         if ($this->incompatible($children, $parents)) {
@@ -262,7 +318,7 @@ final class Planner
 
         return [
             $structural,
-            new Check(Rule::ForeignKeyOrphans->value, $op->line, fn (Connection $db) => $this->probes->hasOrphans($db, $op->table, $op->columns, $op->parentTable, $op->parentColumns)
+            new Check(Rule::ForeignKeyOrphans->value, $op->line, fn (Connection $db) => $this->probes->hasOrphans($db, $op->table, $childNames, $op->parentTable, $parentNames)
                 ? [Findings::foreignKey($op, $op->parentTable, 'orphans')]
                 : []),
         ];
@@ -273,7 +329,7 @@ final class Planner
     {
         $table = $this->table($op, $op->table);
 
-        if ($this->reader->column($op->table, $op->column, $table) !== null) {
+        if ($this->columnExists($op->table, $op->column, $table)) {
             throw Skip::schema('column_exists', $op);
         }
 
@@ -310,7 +366,9 @@ final class Planner
             return $checks;
         }
 
-        $checks[] = new Check(Rule::NewColumnOnExistingRows->value, $op->line, function (Connection $db) use ($op, $fill, $emptyParent) {
+        $parentKey = $op->references === null ? null : $this->physicalName($op->references[0], $op->references[1]);
+
+        $checks[] = new Check(Rule::NewColumnOnExistingRows->value, $op->line, function (Connection $db) use ($op, $fill, $emptyParent, $parentKey) {
             if (! $this->probes->hasRows($db, $op->table)) {
                 return [];
             }
@@ -331,7 +389,7 @@ final class Planner
             }
 
             if ($op->references !== null && ($emptyParent || ((is_int($key) || is_string($key))
-                && ! $this->probes->parentHasKey($db, $op->references[0], $op->references[1], $key)))) {
+                && ! $this->probes->parentHasKey($db, $op->references[0], (string) $parentKey, $key)))) {
                 return [Findings::newColumn($op, 'missing_parent_key')];
             }
 
@@ -360,6 +418,28 @@ final class Planner
         return [new Check(Rule::UnsupportedSchema->value, $op->line, fn () => [])];
     }
 
+    /**
+     * A rename never fails on the data: the column must exist and the new
+     * name must be free (MySQL 1060, PostgreSQL 42701). No query.
+     *
+     * @return list<Check>
+     */
+    private function renameColumn(RenameColumn $op): array
+    {
+        $table = $this->table($op, $op->table);
+        $this->column($op, $table, $op->table, $op->column);
+
+        if (! Identifier::valid($op->to)) {
+            throw Skip::schema('invalid_identifier', $op);
+        }
+
+        if ($this->columnExists($op->table, $op->to, $table)) {
+            throw Skip::schema('column_exists', $op);
+        }
+
+        return [new Check(Rule::UnsupportedSchema->value, $op->line, fn () => [])];
+    }
+
     // ---------------------------------------------------------------- shared
 
     private function ruleOf(Operation $op): Rule
@@ -368,6 +448,7 @@ final class Planner
             $op instanceof UniqueIndex => Rule::UniqueDuplicate,
             $op instanceof ColumnChange => Rule::NotNullViolation,
             $op instanceof ForeignKey => Rule::ForeignKeyOrphans,
+            $op instanceof RenameColumn => Rule::UnsupportedSchema,
             default => Rule::NewColumnOnExistingRows,
         };
     }
@@ -411,7 +492,7 @@ final class Planner
     private function parentKeyAccepted(string $parent, array $columns): bool
     {
         $unique = $this->reader->requiresUniqueParentKey();
-        $wanted = array_map('strtolower', $columns);
+        $wanted = array_map('strtolower', $this->physicalAll($parent, $columns));
         $sortedWanted = $wanted;
         sort($sortedWanted);
 
@@ -487,12 +568,40 @@ final class Planner
             throw Skip::schema('invalid_identifier', $op);
         }
 
-        $column = $this->reader->column($tableName, $name, $table);
+        $physical = $this->physicalName($tableName, $name);
+        $column = $physical === null ? null : $this->reader->column($tableName, $physical, $table);
 
         return match (true) {
             $column === null => throw Skip::schema('missing_column', $op),
             $column->isGenerated => throw Skip::schema('generated_column', $op),
             default => $column,
         };
+    }
+
+    /** The column's name in the database, or null when an earlier rename took the name away. */
+    private function physicalName(string $table, string $column): ?string
+    {
+        $map = $this->renames[$table] ?? [];
+        $key = strtolower($column);
+
+        return array_key_exists($key, $map) ? $map[$key] : $column;
+    }
+
+    /**
+     * Names already resolved by column(), so none is null.
+     *
+     * @param  list<string>  $columns
+     * @return list<string>
+     */
+    private function physicalAll(string $table, array $columns): array
+    {
+        return array_map(fn (string $c) => (string) $this->physicalName($table, $c), $columns);
+    }
+
+    private function columnExists(string $table, string $column, TableMetadata $metadata): bool
+    {
+        $physical = $this->physicalName($table, $column);
+
+        return $physical !== null && $this->reader->column($table, $physical, $metadata) !== null;
     }
 }

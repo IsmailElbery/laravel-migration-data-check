@@ -66,6 +66,9 @@ interface Dialect
      */
     public function attributesDroppedBy(ColumnChange $change, ColumnMetadata $column): array;
 
+    /** Whether string(..., length)->change() on this existing column is checked. */
+    public function resizableString(ColumnMetadata $column): bool;
+
     /** Whether a unique or primary key on this existing column is checked. */
     public function indexable(ColumnMetadata $column): bool;
 

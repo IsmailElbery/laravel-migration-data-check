@@ -29,7 +29,7 @@ final class Findings
         'string_without_length' => 'string() without a literal length depends on Schema::defaultStringLength()',
         'unsupported_modifier' => 'a modifier in this change() chain is not analyzed',
         'computed_charset' => 'charset() or collation() is not a literal string',
-        'unique_with_options' => 'composite, named or algorithm-specific unique indexes are not analyzed',
+        'unique_with_options' => 'unique indexes with an algorithm, a computed name or extra options are not analyzed',
         'index' => 'this index is not analyzed',
         'foreign_key' => 'foreign keys are not analyzed in this version',
         'convention_foreign_key' => 'foreignId()->constrained() infers the parent table from naming conventions',
@@ -101,6 +101,24 @@ final class Findings
         return self::make(
             Rule::IntegerOutOfRange, Severity::Conflict, $op,
             sprintf('%s.%s has values outside the range of %s', $op->table, $op->column, $type).self::coercionNote($mode),
+        );
+    }
+
+    public static function decimalOutOfRange(ColumnChange $op, StrictMode $mode): Finding
+    {
+        return self::make(
+            Rule::DecimalOutOfRange, Severity::Conflict, $op,
+            sprintf('%s.%s has values that do not fit in decimal(%d, %d) after rounding to %d decimal places', $op->table, $op->column, $op->precision, $op->scale, $op->scale)
+                .self::coercionNote($mode),
+        );
+    }
+
+    public static function decimalRounded(ColumnChange $op): Finding
+    {
+        return self::make(
+            Rule::DecimalOutOfRange, Severity::Review, $op,
+            sprintf('%s.%s has values with more than %d decimal places; the server rounds them silently', $op->table, $op->column, $op->scale),
+            reason: 'rounded',
         );
     }
 

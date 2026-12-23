@@ -15,7 +15,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
  */
 final class RulesPredictionTest extends TestCase
 {
-    private const TABLES = 'posts, categories, teams, codes, items, people';
+    private const TABLES = 'posts, categories, teams, codes, items, people, prices';
 
     protected function setUp(): void
     {
@@ -61,6 +61,15 @@ final class RulesPredictionTest extends TestCase
         yield 'NOT NULL integer over NULLs' => [[$items, 'INSERT INTO items (id, n) VALUES (1, NULL)'], 'items', "\$table->integer('n')->change();", ['DC002 CONFLICT'], 1138];
         yield 'change drops unsigned' => [[$teams, 'INSERT INTO teams (id) VALUES (1)'], 'teams', "\$table->bigInteger('id')->change();", ['DC004 REVIEW'], null];
         yield 'change drops auto_increment' => [['CREATE TABLE codes (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY) ENGINE=InnoDB', 'INSERT INTO codes VALUES (1)'], 'codes', "\$table->unsignedBigInteger('id')->change();", ['DC004 REVIEW'], null];
+
+        // DC009: decimal changes
+        $prices = fn (string $type, string $values) => ['CREATE TABLE prices (id INT AUTO_INCREMENT PRIMARY KEY, amount '.$type.' NULL) ENGINE=InnoDB', "INSERT INTO prices (amount) VALUES {$values}"];
+        yield 'fewer integer digits than the values need' => [$prices('DECIMAL(10,2)', '(1234567.89), (1.5)'), 'prices', "\$table->decimal('amount', 8, 2)->nullable()->change();", ['DC009 CONFLICT'], 1264];
+        yield 'rounding that crosses the decimal limit' => [$prices('DECIMAL(10,3)', '(999999.995)'), 'prices', "\$table->decimal('amount', 8, 2)->nullable()->change();", ['DC009 CONFLICT'], 1264];
+        yield 'fewer decimal places' => [$prices('DECIMAL(10,3)', '(1.255), (-1.255), (NULL)'), 'prices', "\$table->decimal('amount', 10, 2)->nullable()->change();", ['DC009 REVIEW rounded'], null];
+        yield 'smaller decimal whose values fit' => [$prices('DECIMAL(10,2)', '(123456.78), (-123456.78)'), 'prices', "\$table->decimal('amount', 8, 2)->nullable()->change();", [], null];
+        yield 'decimal with Laravel defaults (8, 2)' => [$prices('DECIMAL(12,2)', '(1234567.00)'), 'prices', "\$table->decimal('amount')->nullable()->change();", ['DC009 CONFLICT'], 1264];
+        yield 'change drops unsigned on a decimal' => [$prices('DECIMAL(10,2) UNSIGNED', '(5)'), 'prices', "\$table->decimal('amount', 10, 2)->nullable()->change();", ['DC004 REVIEW'], null];
 
         // DC007: enum changes
         yield 'enum without an existing value' => [[$items, "INSERT INTO items (id, status) VALUES (1, 'active'), (2, 'gone')"], 'items', "\$table->enum('status', ['active', 'inactive'])->nullable()->change();", ['DC007 CONFLICT'], 1265];

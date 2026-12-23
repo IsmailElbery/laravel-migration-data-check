@@ -4,6 +4,13 @@ All notable changes to this package are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- DC009 DECIMAL_OUT_OF_RANGE: `decimal('col', total, places)->change()` to fewer digits. CONFLICT when a value does not fit after rounding (MySQL 1264, PostgreSQL 22003); REVIEW `rounded` when values lose decimal places, which both servers round silently.
+- `renameColumn('a', 'b')` is analyzed: `a` must exist and `b` must be free. With `--pending`, later migrations are checked under the new name, against the renamed column's data.
+- `unique()` and `primary()` with a literal index name are checked like unnamed ones.
+- PostgreSQL: `string('col', n)->change()` on a `text` column (or `varchar` without a length) is checked for truncation.
+
 ## [0.3.0] - 2026-12-23
 
 ### Added

@@ -140,6 +140,12 @@ final class PostgresDialect implements Dialect
         return $dropped;
     }
 
+    /** text and varchar convert to varchar(n) the same way: long values fail, trailing spaces are trimmed. */
+    public function resizableString(ColumnMetadata $column): bool
+    {
+        return in_array($column->type, ['varchar', 'text'], true);
+    }
+
     public function indexable(ColumnMetadata $column): bool
     {
         return in_array($column->type, self::INDEXABLE, true);

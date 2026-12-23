@@ -73,6 +73,33 @@ final class Probes
     }
 
     /**
+     * Values whose integer part, after rounding to $scale places as the
+     * server does, reaches 10^(precision - scale). Both numbers come from
+     * integer literals in the migration and are validated by the parser.
+     */
+    public function decimalOverflows(Connection $db, string $table, string $column, int $precision, int $scale): bool
+    {
+        $col = $db->getQueryGrammar()->wrap($column);
+        $limit = '1'.str_repeat('0', $precision - $scale);
+
+        return $this->probe($db, $table)
+            ->whereRaw(sprintf('ABS(ROUND(%s, %d)) >= %s', $col, $scale, $limit))
+            ->limit(1)
+            ->first() !== null;
+    }
+
+    /** Values with more than $scale decimal places: rounded without an error. */
+    public function decimalRounds(Connection $db, string $table, string $column, int $scale): bool
+    {
+        $col = $db->getQueryGrammar()->wrap($column);
+
+        return $this->probe($db, $table)
+            ->whereRaw(sprintf('%s <> ROUND(%s, %d)', $col, $col, $scale))
+            ->limit(1)
+            ->first() !== null;
+    }
+
+    /**
      * Values that match no allowed value even under the column's collation
      * with trailing spaces removed: MySQL refuses the conversion.
      *

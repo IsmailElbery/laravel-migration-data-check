@@ -46,6 +46,8 @@ final class MySqlMetadataReader implements MetadataReader
         $row = $this->db->selectOne(
             "SELECT c.DATA_TYPE AS type,
                     c.CHARACTER_MAXIMUM_LENGTH AS length,
+                    c.NUMERIC_PRECISION AS numeric_precision,
+                    c.NUMERIC_SCALE AS numeric_scale,
                     c.IS_NULLABLE = 'YES' AS nullable,
                     c.COLUMN_DEFAULT IS NOT NULL AS has_default,
                     c.COLUMN_COMMENT <> '' AS has_comment,
@@ -79,6 +81,8 @@ final class MySqlMetadataReader implements MetadataReader
             strtolower((string) $row->column_type),
             str_contains(strtolower((string) $row->column_type), 'unsigned'),
             (bool) $row->auto_increment,
+            strtolower((string) $row->type) === 'decimal' && $row->numeric_precision !== null ? (int) $row->numeric_precision : null,
+            strtolower((string) $row->type) === 'decimal' && $row->numeric_scale !== null ? (int) $row->numeric_scale : null,
         );
     }
 

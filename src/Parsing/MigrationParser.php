@@ -7,6 +7,7 @@ use Illuminate\Support\Stringable;
 use IsmailElbery\MigrationDataCheck\Data\AddColumn;
 use IsmailElbery\MigrationDataCheck\Data\ColumnChange;
 use IsmailElbery\MigrationDataCheck\Data\CreateTable;
+use IsmailElbery\MigrationDataCheck\Data\RenameColumn;
 use IsmailElbery\MigrationDataCheck\Data\ForeignKey;
 use IsmailElbery\MigrationDataCheck\Data\IntegerType;
 use IsmailElbery\MigrationDataCheck\Data\Operation;
@@ -46,6 +47,11 @@ final class MigrationParser
     private const STRING_MODIFIERS = ['nullable', 'default', 'comment', 'charset', 'collation', 'change'];
 
     private const INTEGER_MODIFIERS = ['nullable', 'default', 'comment', 'unsigned', 'autoIncrement', 'change'];
+
+    private const DECIMAL_MODIFIERS = ['nullable', 'default', 'comment', 'change'];
+
+    /** MySQL's limit; PostgreSQL allows more, but a migration meant for both stays within it. */
+    private const MAX_DECIMAL_PRECISION = 65;
 
     /** Foreign key actions: they do not change which rows are accepted. */
     private const FOREIGN_ACTIONS = [
@@ -105,6 +111,9 @@ final class MigrationParser
     /** @var array<string, int> statements touching table.column */
     private array $touches = [];
 
+    /** @var array<string, int> of those, the renameColumn() statements: they do not change the definition */
+    private array $renameTouches = [];
+
     /** @var list<string> */
     private array $created = [];
 
@@ -118,7 +127,7 @@ final class MigrationParser
 
     public function parse(string $source, string $file): ParsedMigration
     {
-        $this->findings = $this->operations = $this->connections = $this->touches = $this->created = [];
+        $this->findings = $this->operations = $this->connections = $this->touches = $this->renameTouches = $this->created = [];
         $this->blocks = false;
         $this->detected = $this->supported = 0;
         $this->file = $file;
@@ -436,10 +445,12 @@ final class MigrationParser
             $first === 'string' && $changes => $this->stringChange($table, $calls, $line),
             $first === 'enum' && $changes => $this->enumChange($table, $calls, $line),
             IntegerType::fromBlueprint((string) $first) !== null && $changes => $this->integerChange($table, $calls, $line),
+            $first === 'decimal' && $changes => $this->decimalChange($table, $calls, $line),
             isset(self::NULLABLE_HELPERS[$first]) => $this->nullableHelper($table, $calls, $line),
             in_array($first, self::ADDABLE_TYPES, true) && ! $changes => $this->addColumn($table, $calls, $names, $line),
             in_array($first, self::COLUMN_TYPES, true) => $this->columnDefinition($table, $calls, $names, $line),
             $first === 'foreign' => $this->foreign($table, $calls, $line),
+            $first === 'renameColumn' => $this->renameColumn($table, $calls, $line),
             in_array($first, self::INDEX_METHODS, true) => $this->columnLocalReview('index', $table, $calls[0], $line, touches: false),
             in_array($first, self::DROP_RENAME_METHODS, true) => $this->columnLocalReview('drop_or_rename', $table, $calls[0], $line, touches: true),
             default => $this->block('unknown_method', $line),
@@ -454,7 +465,10 @@ final class MigrationParser
     private function unique(string $table, array $calls, int $line, bool $primary): void
     {
         $args = $this->args($calls[0]);
-        $columns = count($calls) === 1 && count($args) === 1 ? $this->literalStrings($args[0]) : null;
+        // unique($columns, $name = null, $algorithm = null): a literal name does not change the
+        // data check; an algorithm, or a modifier such as nullsNotDistinct(), may.
+        $named = count($args) === 2 && $this->literalString($args[1]) !== null;
+        $columns = count($calls) === 1 && (count($args) === 1 || $named) ? $this->literalStrings($args[0]) : null;
 
         if ($columns !== null && $columns !== [] && count(array_unique(array_map('strtolower', $columns))) === count($columns)) {
             $this->operations[] = new UniqueIndex($table, $columns, $this->file, $line, $primary);
@@ -466,6 +480,30 @@ final class MigrationParser
         }
 
         $this->columnLocalReview($primary ? 'index' : 'unique_with_options', $table, $calls[0], $line, touches: $primary);
+    }
+
+    /** @param  list<Expr\MethodCall>  $calls */
+    private function renameColumn(string $table, array $calls, int $line): void
+    {
+        $args = $this->args($calls[0]);
+        $names = count($calls) === 1 && count($args) === 2
+            ? [$this->literalString($args[0]), $this->literalString($args[1])]
+            : [null, null];
+
+        if (in_array(null, $names, true) || strcasecmp($names[0], $names[1]) === 0) {
+            $this->columnLocalReview('drop_or_rename', $table, $calls[0], $line, touches: true);
+
+            return;
+        }
+
+        [$from, $to] = $names;
+        $this->operations[] = new RenameColumn($table, $from, $to, $this->file, $line);
+
+        foreach ([$from, $to] as $column) {
+            $this->touch($table, $column);
+            $key = $table.'.'.strtolower($column);
+            $this->renameTouches[$key] = ($this->renameTouches[$key] ?? 0) + 1;
+        }
     }
 
     /** @param  list<Expr\MethodCall>  $calls */
@@ -536,6 +574,48 @@ final class MigrationParser
         $this->operations[] = new ColumnChange(
             $table, $column, $this->file, $line,
             'string', $args[1]->value, $nullable, $modifiers,
+        );
+    }
+
+    /**
+     * decimal('a', total = 8, places = 2)->change(): Laravel's defaults apply
+     * when the arguments are left out.
+     *
+     * @param  list<Expr\MethodCall>  $calls
+     */
+    private function decimalChange(string $table, array $calls, int $line): void
+    {
+        $args = $this->args($calls[0]);
+        $column = isset($args[0]) ? $this->literalString($args[0]) : null;
+
+        if ($column === null) {
+            $this->block('dynamic_value', $line);
+
+            return;
+        }
+
+        $this->touch($table, $column);
+
+        $digits = array_map(fn (Expr $a) => $a instanceof Scalar\Int_ ? $a->value : null, array_slice($args, 1));
+        $precision = $digits[0] ?? 8;
+        $scale = $digits[1] ?? 2;
+
+        if (in_array(null, $digits, true) || count($digits) > 2
+            || $precision < 1 || $precision > self::MAX_DECIMAL_PRECISION || $scale < 0 || $scale > $precision) {
+            $this->findings[] = Findings::unsupportedSyntax('unsupported_modifier', $line, $table, $column);
+
+            return;
+        }
+
+        $modifiers = $this->modifiers($table, $column, array_slice($calls, 1), self::DECIMAL_MODIFIERS, $line);
+        if ($modifiers === null) {
+            return;
+        }
+
+        $this->operations[] = new ColumnChange(
+            $table, $column, $this->file, $line,
+            'decimal', null, (bool) ($modifiers['nullable'] ?? false), $modifiers,
+            precision: $precision, scale: $scale,
         );
     }
 
@@ -943,7 +1023,11 @@ final class MigrationParser
                 continue;
             }
 
-            $columns = $op instanceof UniqueIndex || $op instanceof ForeignKey ? $op->columns : [$op->column];
+            $columns = match (true) {
+                $op instanceof UniqueIndex, $op instanceof ForeignKey => $op->columns,
+                $op instanceof RenameColumn => [$op->column, $op->to],
+                default => [$op->column],
+            };
             $twice = array_filter($columns, fn (string $c) => $this->touches[$op->table.'.'.strtolower($c)] > 1);
 
             if ($twice !== []) {
@@ -961,7 +1045,9 @@ final class MigrationParser
         return new ParsedMigration(
             $operations, $this->findings, $this->connections, $this->blocks,
             $this->detected, $this->supported, $deferred,
-            array_keys($this->touches), $this->created,
+            // Columns whose definition the file changes; a rename alone does not.
+            array_keys(array_filter($this->touches, fn (int $n, string $key) => $n > ($this->renameTouches[$key] ?? 0), ARRAY_FILTER_USE_BOTH)),
+            $this->created,
         );
     }
 

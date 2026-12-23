@@ -129,11 +129,23 @@ PHP;
         self::assertSame([], $parsed->operations, 'nothing inside a branch is analyzed');
     }
 
+    public function test_a_literal_index_name_is_analyzed(): void
+    {
+        $parsed = $this->parse($this->migration($this->table(implode("\n", [
+            "            \$table->unique('email', 'users_email_idx');",
+            "            \$table->primary(['id', 'team_id'], 'users_pk');",
+            "            \$table->unique('phone', \$name);",
+        ]))));
+
+        self::assertSame([['email'], ['id', 'team_id']], array_map(fn ($op) => $op->columns, $parsed->operations));
+        self::assertSame(['dynamic_value'], $this->reasons($parsed), 'a computed name is not guessed');
+    }
+
     public function test_column_local_reviews_do_not_block_other_checks(): void
     {
         $parsed = $this->parse($this->migration($this->table(implode("\n", [
             "            \$table->foreignIdFor(Team::class)->constrained();",
-            "            \$table->unique(['email', 'team_id'], 'users_email_team');",
+            "            \$table->unique(['email', 'team_id'], 'users_email_team', 'hash');",
             "            \$table->index('nickname');",
             "            \$table->foreign('owner_id')->references('id')->on('users')->deferrable();",
             "            \$table->string('phone')->change();",

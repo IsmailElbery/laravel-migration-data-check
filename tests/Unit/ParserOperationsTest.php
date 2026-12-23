@@ -6,6 +6,7 @@ use IsmailElbery\MigrationDataCheck\Data\AddColumn;
 use IsmailElbery\MigrationDataCheck\Data\ColumnChange;
 use IsmailElbery\MigrationDataCheck\Data\ForeignKey;
 use IsmailElbery\MigrationDataCheck\Data\Operation;
+use IsmailElbery\MigrationDataCheck\Data\RenameColumn;
 use IsmailElbery\MigrationDataCheck\Data\UniqueIndex;
 use IsmailElbery\MigrationDataCheck\Parsing\MigrationParser;
 use IsmailElbery\MigrationDataCheck\Parsing\ParsedMigration;
@@ -55,6 +56,37 @@ final class ParserOperationsTest extends TestCase
         return array_map(fn ($f) => $f->reason, $this->parse(...$statements)->findings);
     }
 
+    public function test_decimal_change(): void
+    {
+        $change = $this->only("\$table->decimal('amount', 10, 3)->nullable()->comment('x')->change();");
+        self::assertInstanceOf(ColumnChange::class, $change);
+        self::assertSame(['decimal', 10, 3, true], [$change->type, $change->precision, $change->scale, $change->nullable]);
+
+        $defaults = $this->only("\$table->decimal('amount')->change();");
+        self::assertSame([8, 2, false], [$defaults->precision, $defaults->scale, $defaults->nullable], "Laravel's defaults");
+
+        self::assertSame(['unsupported_modifier'], $this->reasons("\$table->decimal('amount', 5, 6)->change();"), 'scale above precision');
+        self::assertSame(['unsupported_modifier'], $this->reasons("\$table->decimal('amount', 66, 2)->change();"), 'beyond MySQL');
+        self::assertSame(['unsupported_modifier'], $this->reasons("\$table->decimal('amount', 10, 2)->unsigned()->change();"));
+        self::assertSame(['unsupported_change'], $this->reasons("\$table->float('amount')->change();"));
+    }
+
+    public function test_rename_column(): void
+    {
+        $parsed = $this->parse("\$table->renameColumn('email', 'contact_email');");
+        $rename = $parsed->operations[0];
+
+        self::assertInstanceOf(RenameColumn::class, $rename);
+        self::assertSame(['users', 'email', 'contact_email'], [$rename->table, $rename->column, $rename->to]);
+        self::assertSame([], $parsed->touched, 'a rename does not change any definition');
+        self::assertSame([], $parsed->findings);
+
+        self::assertSame(['dynamic_value'], $this->reasons("\$table->renameColumn('email', \$to);"), 'which column changes is unknown: the file is blocked');
+        self::assertSame(['same_column_modified_twice', 'same_column_modified_twice'],
+            $this->reasons("\$table->renameColumn('email', 'contact_email');", "\$table->unique('contact_email');"),
+            'in one closure the order Laravel runs them in is not modeled');
+    }
+
     public function test_composite_unique_and_primary_keys(): void
     {
         $unique = $this->only("\$table->unique(['email', 'team_id']);");
@@ -65,9 +97,12 @@ final class ParserOperationsTest extends TestCase
         self::assertInstanceOf(UniqueIndex::class, $primary);
         self::assertSame([['uuid'], true], [$primary->columns, $primary->primary]);
 
-        self::assertSame(['unique_with_options'], $this->reasons("\$table->unique('email', 'custom_name');"));
+        self::assertSame([], $this->reasons("\$table->unique('email', 'custom_name');"), 'a literal name is analyzed');
+        self::assertSame(['unique_with_options'], $this->reasons("\$table->unique('email', 'custom_name', 'hash');"));
+        self::assertSame(['unique_with_options'], $this->reasons("\$table->unique('email')->nullsNotDistinct();"));
         self::assertSame(['unique_with_options'], $this->reasons("\$table->unique(['email', 'EMAIL']);"));
-        self::assertSame(['index'], $this->reasons("\$table->primary('id', 'pk_name');"));
+        self::assertSame([], $this->reasons("\$table->primary('id', 'pk_name');"));
+        self::assertSame(['index'], $this->reasons("\$table->primary('id', 'pk_name', 'hash');"));
     }
 
     /** @return iterable<string, array{string, string, bool, bool, bool, array<string, mixed>}> */
