@@ -15,7 +15,7 @@ final class JsonRenderer
 
     /** Environment keys allowed in reports. */
     private const ENVIRONMENT_KEYS = [
-        'migration_connection', 'migration_strict_mode', 'mode_source', 'mysql_version',
+        'driver', 'migration_connection', 'migration_strict_mode', 'mode_source', 'mysql_version', 'postgres_version',
         'snapshot', 'replica_lag_seconds', 'replica_lag_source',
     ];
 

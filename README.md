@@ -47,8 +47,8 @@ The report never contains a value from your tables: only table, column and colla
 ## How it stays safe
 
 - **The migration's PHP is never executed.** The file is parsed into a syntax tree and only exact, known shapes are analyzed. Anything else is reported as "not analyzed", never guessed.
-- **Read-only, on its own connection.** Every check runs in one `START TRANSACTION READ ONLY, WITH CONSISTENT SNAPSHOT`, so all checks see the same moment in time, and is rolled back afterwards. Use an account with `SELECT` only.
-- **Bounded.** Each query has a `max_execution_time` (5 s) and a shorter `lock_wait_timeout` (3 s), so a wait behind DDL is reported as `LOCK_WAIT_TIMEOUT`, not as a slow query. A lost connection is never retried.
+- **Read-only, on its own connection.** Every check runs in one read-only, repeatable-read snapshot (`START TRANSACTION READ ONLY, WITH CONSISTENT SNAPSHOT` on MySQL, `BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY` on PostgreSQL), so all checks see the same moment in time, and is rolled back afterwards. Use an account that can only read.
+- **Bounded.** Each query has a time limit (5 s) and a shorter lock wait (3 s), so a wait behind DDL is reported as `LOCK_WAIT_TIMEOUT`, not as a slow query. A lost connection is never retried.
 - **Self-checking.** The table metadata is fingerprinted before and after the snapshot. If someone altered the table during the check, the result is marked unreliable instead of being trusted.
 - **No leaks.** No row value, SQL, binding, exception message or credential appears in any output format.
 
@@ -59,6 +59,7 @@ The report never contains a value from your tables: only table, column and colla
 | Laravel | 12, 13 |
 | PHP | 8.2+ (Laravel 13: 8.3+) |
 | Database | MySQL 8.0+ (tested on 8.4), InnoDB tables. MariaDB is not supported. |
+| | PostgreSQL 14+ (tested on 14 and 17). |
 
 ## Installation
 
@@ -72,12 +73,23 @@ The command is registered automatically.
 
 On the database you will inspect, a replica or a restored copy of production:
 
+MySQL:
+
 ```sql
 CREATE USER 'migration_check'@'%' IDENTIFIED BY '...';
 GRANT SELECT ON your_database.* TO 'migration_check'@'%';
 ```
 
 `SELECT` on the database covers the data, the migrations table and the `information_schema` rows of those tables.
+
+PostgreSQL:
+
+```sql
+CREATE ROLE migration_check LOGIN PASSWORD '...';
+GRANT pg_read_all_data TO migration_check;
+```
+
+Or, more narrowly: `GRANT CONNECT ON DATABASE`, `GRANT USAGE ON SCHEMA public` and `GRANT SELECT ON ALL TABLES IN SCHEMA public`. The catalog (`pg_catalog`) is readable by every role.
 
 ### 2. Add a dedicated connection
 
@@ -97,10 +109,12 @@ In `config/database.php`:
 ],
 ```
 
-The connection must be dedicated: no `read`/`write` split, no table prefix, no persistent connections.
+For PostgreSQL, use `'driver' => 'pgsql'`, port `5432`, and the **same `search_path`** as the connection the migration runs on: table names are resolved through it, as the migration resolves them.
+
+The connection must be dedicated: no `read`/`write` split, no table prefix, no persistent connections. On PostgreSQL it also needs session pooling (or a direct connection), not transaction pooling, because the limits are set on the session. The inspection connection and the migration connection must use the same driver (`DRIVER_MISMATCH` otherwise).
 
 > [!WARNING]
-> **Do not point it at a primary while DDL is running.** Reading a table takes a shared metadata lock. An `ALTER TABLE` waiting behind it blocks every later query on that table. The check gives up after 3 s (`LOCK_WAIT_TIMEOUT`), but a replica or a restored copy is the right target.
+> **Do not point it at a primary while DDL is running.** Reading a table takes a shared lock (a metadata lock on MySQL, `ACCESS SHARE` on PostgreSQL). An `ALTER TABLE` waiting behind it blocks every later query on that table. The check gives up after 3 s (`LOCK_WAIT_TIMEOUT`), but a replica or a restored copy is the right target.
 
 ## Usage
 
@@ -198,6 +212,23 @@ PASS means the implemented checks found no conflicts in the inspected data at th
 
 Everything else is reported as [DC010](docs/rules/DC010.md) with a reason. Statements that may change the data the checks read, such as `DB::statement()`, an `if`, or an unknown macro, stop **all** checks for the file: a check after them would describe data that will have changed.
 
+### PostgreSQL
+
+The rules are the same; PostgreSQL is stricter, so some results differ. Each difference below is checked against a real migration on PostgreSQL 14 and 17.
+
+| | MySQL | PostgreSQL |
+|---|---|---|
+| Invalid values (DC100) | depends on the SQL mode | never coerced: DC100 does not apply, `migration_strict_mode` is `not_applicable` |
+| Unique keys (DC001) | compared under the column's collation (`'a'` = `'A'` under `_ci`) | compared exactly under the default deterministic collations, trailing spaces included |
+| Trailing spaces beyond a shorter `string()` (DC003) | REVIEW: trimmed with a warning | REVIEW: trimmed silently |
+| `change()` drops (DC004) | default, comment, charset, collation, `auto_increment`, `unsigned` | default, comment, collation, and a `serial` sequence or identity (`auto_increment`) |
+| `tinyInteger`, `mediumInteger`, `unsigned*` (DC006) | as declared | `smallint`, `integer`, signed: Laravel ignores `unsigned` |
+| `enum()->change()` (DC007) | checked | DC011 `enum_not_supported`: Laravel 12 and 13 compile it to a statement PostgreSQL rejects |
+| Foreign key between `int` and `bigint` (DC005) | CONFLICT `incompatible_types` | accepted |
+| New NOT NULL column without a default (DC008) | REVIEW `implicit_default`: rows get `0`, `''`... | CONFLICT `null_rows`: rows would get NULL |
+
+A failed migration is rolled back on PostgreSQL, because Laravel runs each migration in a transaction there. It is still a failed deployment.
+
 ## JSON output
 
 `--format=json` prints one object (schema version 1):
@@ -218,6 +249,7 @@ Everything else is reported as [DC010](docs/rules/DC010.md) with a reason. State
     "checks_completed": 5,
     "summary": { "conflicts": 3, "reviews": 1, "errors": 0, "queries": 20, "elapsed_ms": 11.0 },
     "environment": {
+        "driver": "mysql",
         "migration_connection": "mysql",
         "migration_strict_mode": "enabled",
         "mode_source": "configuration",
@@ -286,7 +318,7 @@ With `--format=github`, findings appear as annotations on the migration's lines.
 
 ## Limitations
 
-- MySQL 8 and InnoDB only.
+- MySQL 8 with InnoDB, and PostgreSQL 14+. On PostgreSQL, schema-qualified table names (`Schema::table('billing.invoices', ...)`) are not analyzed, and `string()->change()` is checked only on `varchar` columns, not `text`.
 - With `--pending`, the effect of an earlier pending migration is predicted only for `Schema::create()` and for columns it changes; anything else it does is assumed not to change the data, and a later CONFLICT becomes a REVIEW. See [Checking all pending migrations](#checking-all-pending-migrations).
 - Only the operations listed under [What is analyzed](#what-is-analyzed). Plain indexes, named unique indexes, `foreignIdFor()`, computed defaults and type changes across families (string to integer, `decimal`, dates) are reported, not checked.
 - Statements in one closure that touch the same column are reported, not checked: Laravel runs column changes before indexes and foreign keys, so a check could read a definition that will no longer exist.
@@ -298,7 +330,7 @@ With `--format=github`, findings appear as annotations on the migration's lines.
 composer test
 ```
 
-Most tests need a MySQL 8 server. They are skipped unless `MDC_MYSQL_HOST` is set. See [CONTRIBUTING.md](CONTRIBUTING.md).
+Most tests need a MySQL 8 or PostgreSQL 14+ server. They are skipped unless `MDC_MYSQL_HOST` or `MDC_PG_HOST` is set. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Changelog
 

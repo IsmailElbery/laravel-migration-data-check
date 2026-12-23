@@ -53,7 +53,7 @@ final class Findings
         'column_exists' => 'the column already exists in the inspected database',
         'table_exists' => 'the table already exists in the inspected database',
         'primary_key_exists' => 'the table already has a primary key',
-        'enum_not_supported' => 'enum() changes are not analyzed on this database',
+        'enum_not_supported' => 'enum() changes are not analyzed on this database (on PostgreSQL, Laravel compiles them to a statement the server rejects)',
         'parent_unknown' => 'the parent table or column could not be resolved',
         'invalid_identifier' => 'the table or column name is outside the supported ASCII pattern',
         'table_prefix' => 'connections with a table prefix are not supported',
@@ -121,11 +121,12 @@ final class Findings
         );
     }
 
-    /** @param  'invalid_implicit_value'|'duplicate_fill'|'missing_parent_key'|'zero_timestamp'|'implicit_default'  $reason */
+    /** @param  'invalid_implicit_value'|'null_rows'|'duplicate_fill'|'missing_parent_key'|'zero_timestamp'|'implicit_default'  $reason */
     public static function newColumn(AddColumn $op, string $reason, ?string $type = null): Finding
     {
         [$severity, $message] = match ($reason) {
             'invalid_implicit_value' => [Severity::Conflict, sprintf('%s.%s is NOT NULL without a default, and this server has no valid implicit value for its type to give the existing rows', $op->table, $op->column)],
+            'null_rows' => [Severity::Conflict, sprintf('%s.%s is NOT NULL without a default: existing rows would get NULL, which the server refuses', $op->table, $op->column)],
             'duplicate_fill' => [Severity::Conflict, sprintf('%s.%s is unique and NOT NULL: every existing row would get the same value', $op->table, $op->column)],
             'missing_parent_key' => [Severity::Conflict, sprintf('%s.%s is NOT NULL: existing rows would get a value with no matching row in %s', $op->table, $op->column, $op->references[0] ?? 'the parent table')],
             'zero_timestamp' => [Severity::Review, sprintf('%s.%s is a NOT NULL timestamp without a default: existing rows would get 0000-00-00 00:00:00', $op->table, $op->column)],
@@ -144,11 +145,13 @@ final class Findings
         );
     }
 
-    public static function trailingSpaces(Operation $op, int $length): Finding
+    public static function trailingSpaces(Operation $op, int $length, string $server = 'MySQL'): Finding
     {
+        $how = $server === 'MySQL' ? 'MySQL trims them with a warning, even in strict mode' : $server.' trims them silently';
+
         return self::make(
             Rule::VarcharTruncation, Severity::Review, $op,
-            sprintf('%s.%s has values that exceed %d characters only through trailing spaces; MySQL trims them with a warning, even in strict mode', $op->table, $op->column, $length),
+            sprintf('%s.%s has values that exceed %d characters only through trailing spaces; %s', $op->table, $op->column, $length, $how),
             reason: 'trailing_spaces',
         );
     }

@@ -56,7 +56,7 @@ final class PendingAnalyzer
     public function analyze(array $files, string $inspection, string $target, bool $allowReview, ?string $schemaDump = null): PendingResult
     {
         $started = hrtime(true);
-        $context = $this->analyzer->target($target);
+        $context = $this->analyzer->target($target, $inspection);
 
         if ($context instanceof InspectionError) {
             return $this->result($allowReview, [], [], [$context], 0, $started, []);

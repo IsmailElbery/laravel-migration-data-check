@@ -12,9 +12,9 @@ use IsmailElbery\MigrationDataCheck\Data\Severity;
 use IsmailElbery\MigrationDataCheck\Data\Status;
 use IsmailElbery\MigrationDataCheck\Data\StrictMode;
 use IsmailElbery\MigrationDataCheck\Environment\ConnectionPolicy;
-use IsmailElbery\MigrationDataCheck\Environment\StrictModeEstimator;
 use IsmailElbery\MigrationDataCheck\Inspection\Inspector;
 use IsmailElbery\MigrationDataCheck\Dialect\Dialect;
+use IsmailElbery\MigrationDataCheck\Dialect\Dialects;
 use IsmailElbery\MigrationDataCheck\Inspection\Identifier;
 use IsmailElbery\MigrationDataCheck\Inspection\MetadataReader;
 use IsmailElbery\MigrationDataCheck\Inspection\Outcome;
@@ -36,7 +36,6 @@ final class Analyzer
         private readonly MigrationParser $parser = new MigrationParser,
         private readonly Planner $planner = new Planner,
         private readonly ConnectionPolicy $policy = new ConnectionPolicy,
-        private readonly StrictModeEstimator $estimator = new StrictModeEstimator,
     ) {}
 
     /**
@@ -54,7 +53,7 @@ final class Analyzer
             return self::failed($file, $allowReview, new InspectionError('parse', 'PARSE_FAILED'), $started);
         }
 
-        $context = $this->target($target);
+        $context = $this->target($target, $inspection);
 
         if ($context instanceof InspectionError) {
             return self::failed($file, $allowReview, $context, $started);
@@ -102,7 +101,7 @@ final class Analyzer
      * Checks the migration connection's configuration and estimates its SQL
      * mode. Shared by single-file and pending runs.
      */
-    public function target(string $target): TargetContext|InspectionError
+    public function target(string $target, string $inspection): TargetContext|InspectionError
     {
         $targetConfig = $this->config->get("database.connections.{$target}");
 
@@ -110,8 +109,19 @@ final class Analyzer
             return new InspectionError('input', 'TARGET_NOT_CONFIGURED');
         }
 
-        if (($targetConfig['driver'] ?? null) !== 'mysql') {
-            return new InspectionError('input', 'TARGET_NOT_MYSQL');
+        $dialect = Dialects::for($targetConfig['driver'] ?? null);
+
+        if ($dialect === null) {
+            return new InspectionError('input', 'TARGET_UNSUPPORTED_DRIVER');
+        }
+
+        // Checked here only when both exist; the Inspector reports a missing
+        // or unsupported inspection connection itself.
+        $inspectionConfig = $this->config->get("database.connections.{$inspection}");
+        $inspectionDriver = is_array($inspectionConfig) ? ($inspectionConfig['driver'] ?? null) : null;
+
+        if (Dialects::for($inspectionDriver) !== null && $inspectionDriver !== $dialect->driver()) {
+            return new InspectionError('input', 'DRIVER_MISMATCH');
         }
 
         $migrationsTable = self::migrationsTable($this->config->get('database.migrations'));
@@ -120,16 +130,12 @@ final class Analyzer
             return new InspectionError('input', 'MIGRATIONS_TABLE_UNKNOWN');
         }
 
-        $mode = $this->estimator->estimate($targetConfig);
+        [$mode, $modeEnvironment] = $dialect->migrationMode($targetConfig);
 
         return new TargetContext(
             $mode,
             $migrationsTable,
-            [
-                'migration_connection' => $target,
-                'migration_strict_mode' => $mode->value,
-                'mode_source' => $mode === StrictMode::Unknown ? 'unknown' : 'configuration',
-            ],
+            ['driver' => $dialect->driver(), 'migration_connection' => $target] + $modeEnvironment,
             $mode === StrictMode::Enabled ? [] : [Findings::nonStrict($mode)],
             ($targetConfig['prefix'] ?? '') !== '',
         );

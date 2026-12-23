@@ -4,6 +4,19 @@ All notable changes to this package are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- PostgreSQL 14+ (tested on 14 and 17), with the same guarantees as MySQL: one read-only repeatable-read snapshot, `statement_timeout` and a shorter `lock_timeout`, a catalog fingerprint before and after (including `relfilenode`, so a `TRUNCATE` or table rewrite is caught), and no data in any output. Every rule is checked against real migrations on PostgreSQL; see "PostgreSQL" in the README for where results differ.
+- DC008 reason `null_rows`: on PostgreSQL, a new NOT NULL column without a default on a table with rows (SQLSTATE 23502).
+- Error code `DRIVER_MISMATCH`: the inspection and migration connections use different drivers.
+- `environment.driver` in JSON reports, and `environment.postgres_version` on PostgreSQL.
+
+### Changed
+
+- Error code `TARGET_NOT_MYSQL` is now `TARGET_UNSUPPORTED_DRIVER` (the migration connection must use `mysql` or `pgsql`).
+- `ext-pdo_mysql` is no longer required; install `ext-pdo_mysql` or `ext-pdo_pgsql` for your database.
+- A foreign key between incompatible column types no longer also runs the orphans query: the failure is already certain.
+
 ## [0.2.0] - 2026-12-22
 
 ### Added

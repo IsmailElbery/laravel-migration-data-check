@@ -7,8 +7,10 @@ use IsmailElbery\MigrationDataCheck\Data\AddColumn;
 use IsmailElbery\MigrationDataCheck\Data\ColumnChange;
 use IsmailElbery\MigrationDataCheck\Data\IntegerType;
 use IsmailElbery\MigrationDataCheck\Data\ColumnMetadata;
+use IsmailElbery\MigrationDataCheck\Data\StrictMode;
 use IsmailElbery\MigrationDataCheck\Data\TableMetadata;
 use IsmailElbery\MigrationDataCheck\Dialect\Dialect;
+use IsmailElbery\MigrationDataCheck\Environment\StrictModeEstimator;
 use IsmailElbery\MigrationDataCheck\Inspection\InspectionFailure;
 use IsmailElbery\MigrationDataCheck\Inspection\MetadataReader;
 use Throwable;
@@ -16,9 +18,30 @@ use Throwable;
 /** MySQL 8.0+ with InnoDB. MariaDB is refused. */
 final class MySqlDialect implements Dialect
 {
+    /** Existing column types a unique or primary key is checked on. */
+    private const INDEXABLE = [
+        'varchar', 'char', 'tinyint', 'smallint', 'mediumint', 'int', 'bigint', 'decimal',
+        'date', 'datetime', 'timestamp', 'time', 'year', 'enum', 'binary', 'varbinary',
+    ];
+
     public function driver(): string
     {
         return 'mysql';
+    }
+
+    public function label(): string
+    {
+        return 'MySQL';
+    }
+
+    public function migrationMode(array $config): array
+    {
+        $mode = (new StrictModeEstimator)->estimate($config);
+
+        return [$mode, [
+            'migration_strict_mode' => $mode->value,
+            'mode_source' => $mode === StrictMode::Unknown ? 'unknown' : 'configuration',
+        ]];
     }
 
     public function setUpSession(Connection $db, int $maxExecutionTimeMs, int $lockWaitTimeout): array
@@ -126,6 +149,16 @@ final class MySqlDialect implements Dialect
         }
 
         return $dropped;
+    }
+
+    public function indexable(ColumnMetadata $column): bool
+    {
+        return in_array($column->type, self::INDEXABLE, true);
+    }
+
+    public function integerTarget(ColumnChange $change): array
+    {
+        return [IntegerType::fromBlueprint($change->type)[0], $change->unsigned];
     }
 
     public function supportsEnumChange(): bool

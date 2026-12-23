@@ -3,6 +3,7 @@
 namespace IsmailElbery\MigrationDataCheck\Dialect;
 
 use IsmailElbery\MigrationDataCheck\Dialect\MySql\MySqlDialect;
+use IsmailElbery\MigrationDataCheck\Dialect\Postgres\PostgresDialect;
 
 final class Dialects
 {
@@ -11,6 +12,7 @@ final class Dialects
     {
         return match ($driver) {
             'mysql' => new MySqlDialect,
+            'pgsql' => new PostgresDialect,
             default => null,
         };
     }

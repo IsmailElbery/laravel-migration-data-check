@@ -6,7 +6,8 @@ on:
   pull_request:
     branches: [main]
 
-# The tests use a throwaway MySQL service and no secrets.
+# The tests use throwaway MySQL and PostgreSQL services and no secrets.
+# PostgreSQL 14 (the oldest supported) runs with prefer-lowest, 17 with prefer-stable.
 permissions:
   contents: read
 
@@ -40,6 +41,18 @@ jobs:
           --health-interval=5s
           --health-timeout=5s
           --health-retries=20
+      postgres:
+        image: postgres:${{ matrix.stability == 'prefer-lowest' && '14' || '17' }}
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: mdc_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
 
     steps:
       - name: Checkout code
@@ -49,7 +62,7 @@ jobs:
         uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.stack.php }}
-          extensions: dom, curl, libxml, mbstring, pdo, pdo_mysql
+          extensions: dom, curl, libxml, mbstring, pdo, pdo_mysql, pdo_pgsql
           coverage: none
 
       - name: Validate composer.json
@@ -79,4 +92,9 @@ jobs:
           MDC_MYSQL_PORT: 3306
           MDC_MYSQL_DATABASE: mdc_test
           MDC_MYSQL_USERNAME: root
+          MDC_PG_HOST: 127.0.0.1
+          MDC_PG_PORT: 5432
+          MDC_PG_DATABASE: mdc_test
+          MDC_PG_USERNAME: postgres
+          MDC_PG_PASSWORD: postgres
         run: vendor/bin/phpunit --fail-on-skipped

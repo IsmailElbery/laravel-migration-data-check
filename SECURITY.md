@@ -15,7 +15,7 @@ Please **do not open a public issue**. Report it privately through GitHub:
 
 **[Report a vulnerability](https://github.com/IsmailElbery/laravel-migration-data-check/security/advisories/new)**
 
-Include the package version, the Laravel, PHP and MySQL versions, and the smallest migration that reproduces the problem. You will get a first answer within 7 days. Once a fix is released, the advisory is published with credit to you, unless you prefer to stay anonymous.
+Include the package version, the Laravel, PHP and MySQL or PostgreSQL versions, and the smallest migration that reproduces the problem. You will get a first answer within 7 days. Once a fix is released, the advisory is published with credit to you, unless you prefer to stay anonymous.
 
 ## What counts as a vulnerability here
 

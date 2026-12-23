@@ -1,7 +1,7 @@
 {
     "name": "ismailelbery/laravel-migration-data-check",
-    "description": "Check existing MySQL rows against the constraints a Laravel migration proposes, without running the migration.",
-    "keywords": ["laravel", "migrations", "mysql", "ci", "database", "unique", "not-null", "preflight"],
+    "description": "Check existing MySQL and PostgreSQL rows against the constraints a Laravel migration proposes, without running the migration.",
+    "keywords": ["laravel", "migrations", "mysql", "postgresql", "ci", "database", "unique", "not-null", "foreign-key", "preflight"],
     "type": "library",
     "homepage": "https://github.com/IsmailElbery/laravel-migration-data-check",
     "license": "MIT",
@@ -17,11 +17,14 @@
     "require": {
         "php": "^8.2",
         "ext-pdo": "*",
-        "ext-pdo_mysql": "*",
         "illuminate/console": "^12.0|^13.0",
         "illuminate/database": "^12.0|^13.0",
         "illuminate/support": "^12.0|^13.0",
         "nikic/php-parser": "^5.0"
+    },
+    "suggest": {
+        "ext-pdo_mysql": "To inspect MySQL databases",
+        "ext-pdo_pgsql": "To inspect PostgreSQL databases"
     },
     "require-dev": {
         "orchestra/testbench": "^10.0|^11.0",

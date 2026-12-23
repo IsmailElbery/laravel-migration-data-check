@@ -25,7 +25,7 @@ final class DataCheckCommand extends Command
     protected $signature = 'migration:data-check
         {--file= : Basename of one migration in database/migrations}
         {--pending : Check every pending migration, in the order migrate runs them}
-        {--connection= : Dedicated read-only MySQL connection used to inspect the data}
+        {--connection= : Dedicated read-only MySQL or PostgreSQL connection used to inspect the data}
         {--migration-connection= : Connection the migration will run on (must match migrate --database); defaults to database.default}
         {--format=text : text, json or github}
         {--path-prefix= : Repository-relative directory of the Laravel app, for GitHub annotations}

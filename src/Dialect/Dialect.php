@@ -6,6 +6,8 @@ use Illuminate\Database\Connection;
 use IsmailElbery\MigrationDataCheck\Data\AddColumn;
 use IsmailElbery\MigrationDataCheck\Data\ColumnChange;
 use IsmailElbery\MigrationDataCheck\Data\ColumnMetadata;
+use IsmailElbery\MigrationDataCheck\Data\IntegerType;
+use IsmailElbery\MigrationDataCheck\Data\StrictMode;
 use IsmailElbery\MigrationDataCheck\Data\TableMetadata;
 use IsmailElbery\MigrationDataCheck\Inspection\MetadataReader;
 use Throwable;
@@ -18,6 +20,18 @@ interface Dialect
 {
     /** The Laravel connection driver this dialect serves, e.g. "mysql". */
     public function driver(): string;
+
+    /** The server's name in messages, e.g. "MySQL". */
+    public function label(): string;
+
+    /**
+     * How the migration connection will treat invalid values, estimated from
+     * its configuration only.
+     *
+     * @param  array<string, mixed>  $config
+     * @return array{0: StrictMode, 1: array{migration_strict_mode: string, mode_source: string}}
+     */
+    public function migrationMode(array $config): array;
 
     /**
      * Checks the server and applies the session limits. Throws
@@ -52,6 +66,17 @@ interface Dialect
      */
     public function attributesDroppedBy(ColumnChange $change, ColumnMetadata $column): array;
 
+    /** Whether a unique or primary key on this existing column is checked. */
+    public function indexable(ColumnMetadata $column): bool;
+
+    /**
+     * The integer type and sign the column will have after change(), as the
+     * server stores it: Laravel maps some Blueprint types to other server types.
+     *
+     * @return array{0: IntegerType, 1: bool}
+     */
+    public function integerTarget(ColumnChange $change): array;
+
     /** Whether enum()->change() is analyzed on this server. */
     public function supportsEnumChange(): bool;
 
@@ -69,8 +94,9 @@ interface Dialect
 
     /**
      * What existing rows get when a NOT NULL column without a default is
-     * added: ['fails'], ['zero_timestamp'], ['implicit', key, description]
-     * or null when unknown. key is the value a foreign key would see.
+     * added: ['fails'] (no valid implicit value), ['null_rows'] (the server
+     * refuses NULL), ['zero_timestamp'], ['implicit', key, description] or
+     * null when unknown. key is the value a foreign key would see.
      *
      * @return array{0: string, 1?: string|int|null, 2?: string}|null
      */

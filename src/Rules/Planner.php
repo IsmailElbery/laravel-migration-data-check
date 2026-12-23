@@ -33,12 +33,6 @@ use IsmailElbery\MigrationDataCheck\Inspection\Plan;
  */
 final class Planner
 {
-    /** Existing column types a unique or primary key is checked on. */
-    private const INDEXABLE = [
-        'varchar', 'char', 'tinyint', 'smallint', 'mediumint', 'int', 'bigint', 'decimal',
-        'date', 'datetime', 'timestamp', 'time', 'year', 'enum', 'binary', 'varbinary',
-    ];
-
     private MetadataReader $reader;
 
     private Dialect $dialect;
@@ -110,7 +104,7 @@ final class Planner
 
         foreach ($op->columns as $name) {
             $column = $this->column($op, $table, $op->table, $name);
-            if (! in_array($column->type, self::INDEXABLE, true)) {
+            if (! $this->dialect->indexable($column)) {
                 throw Skip::schema('unsupported_type', $op);
             }
             $columns[$name] = $column;
@@ -187,7 +181,7 @@ final class Planner
             }
 
             return $this->probes->exceedsLengthWithSpaces($db, $op->table, $op->column, $op->length)
-                ? [Findings::trailingSpaces($op, $op->length)]
+                ? [Findings::trailingSpaces($op, $op->length, $this->dialect->label())]
                 : [];
         })];
     }
@@ -196,18 +190,18 @@ final class Planner
     private function integerChecks(ColumnChange $op, ColumnMetadata $column): array
     {
         $from = IntegerType::fromDataType($column->type);
-        [$to] = IntegerType::fromBlueprint($op->type);
+        [$to, $unsigned] = $this->dialect->integerTarget($op);
 
         if ($from === null) {
             throw Skip::schema('unsupported_type', $op);
         }
 
-        if ($to->contains($from, $column->unsigned, $op->unsigned)) {
+        if ($to->contains($from, $column->unsigned, $unsigned)) {
             return [];
         }
 
-        [$min, $max] = $to->range($op->unsigned);
-        $type = $to->value.($op->unsigned ? ' unsigned' : '');
+        [$min, $max] = $to->range($unsigned);
+        $type = $to->value.($unsigned ? ' unsigned' : '');
 
         return [new Check(Rule::IntegerOutOfRange->value, $op->line, fn (Connection $db) => $this->probes->outOfRange($db, $op->table, $op->column, $min, $max)
             ? [Findings::outOfRange($op, $type, $this->mode)]
@@ -258,9 +252,16 @@ final class Planner
         }
 
         $parents = $this->parentColumns($op, $op->parentTable, $op->parentColumns);
+        $structural = $this->structuralCheck($op, $children, $parents, $op->parentTable, $op->parentColumns);
+
+        if ($this->incompatible($children, $parents)) {
+            // The failure is certain, and comparing the columns may not even
+            // be valid SQL (PostgreSQL has no bigint = varchar operator).
+            return [$structural];
+        }
 
         return [
-            $this->structuralCheck($op, $children, $parents, $op->parentTable, $op->parentColumns),
+            $structural,
             new Check(Rule::ForeignKeyOrphans->value, $op->line, fn (Connection $db) => $this->probes->hasOrphans($db, $op->table, $op->columns, $op->parentTable, $op->parentColumns)
                 ? [Findings::foreignKey($op, $op->parentTable, 'orphans')]
                 : []),
@@ -321,6 +322,10 @@ final class Planner
                 return [Findings::newColumn($op, 'invalid_implicit_value')];
             }
 
+            if ($kind === 'null_rows') {
+                return [Findings::newColumn($op, 'null_rows')];
+            }
+
             if ($op->unique && $this->probes->hasRows($db, $op->table, 2)) {
                 return [Findings::newColumn($op, 'duplicate_fill')];
             }
@@ -377,11 +382,7 @@ final class Planner
      */
     private function structuralCheck(Operation $op, array $children, array $parents, string $parent, array $parentColumns): Check
     {
-        $incompatible = false;
-        foreach ($children as $i => $child) {
-            $incompatible = $incompatible || $this->dialect->foreignKeyTypesCompatible($child, $parents[$i]) === false;
-        }
-
+        $incompatible = $this->incompatible($children, $parents);
         $keyed = $this->parentKeyAccepted($parent, $parentColumns);
 
         return new Check(Rule::ForeignKeyOrphans->value, $op->line, fn () => match (true) {
@@ -389,6 +390,21 @@ final class Planner
             ! $keyed => [Findings::foreignKey($op, $parent, 'parent_not_unique')],
             default => [],
         });
+    }
+
+    /**
+     * @param  list<ColumnMetadata>  $children
+     * @param  list<ColumnMetadata>  $parents
+     */
+    private function incompatible(array $children, array $parents): bool
+    {
+        foreach ($children as $i => $child) {
+            if ($this->dialect->foreignKeyTypesCompatible($child, $parents[$i]) === false) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** @param  list<string>  $columns */
